@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Criptfólio — Gestão Inteligente de Criptoativos</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <!-- ====================================================================
+       TELA DE ENTRADA: LOGIN, CADASTRO E DEFINIÇÕES INICIAIS
+       ==================================================================== -->
+  <section id="auth-screen" class="auth-screen" aria-label="Acesso ao Criptfólio">
+    <div class="auth-card">
+      <!-- Lado Esquerdo Minimalista: Logo + 1 Frase -->
+      <div class="auth-hero">
+        <div class="auth-hero-center">
+          <img src="logo.png" alt="Logo Criptfólio" class="auth-hero-logo">
+          <p class="auth-hero-tagline">
+            Seu patrimônio em cripto em um só lugar, com simplicidade e precisão.
+          </p>
+        </div>
+      </div>
+
+      <!-- Lado Direito: Formulários com Tamanho Fixo -->
+      <div class="auth-forms-panel">
+        <div class="auth-tabs" role="tablist" aria-label="Opções de acesso">
+          <button type="button" class="auth-tab active" id="tab-btn-login" role="tab" aria-selected="true" aria-controls="panel-login">
+            Entrar na Conta
+          </button>
+          <button type="button" class="auth-tab" id="tab-btn-register" role="tab" aria-selected="false" aria-controls="panel-register">
+            Criar Conta
+          </button>
+        </div>
+
+        <!-- ABA 1: ENTRAR (LOGIN) -->
+        <div id="panel-login" class="auth-tab-panel active" role="tabpanel" aria-labelledby="tab-btn-login">
+          <div class="auth-panel-header">
+            <h2>Bem-vindo de volta</h2>
+            <p>Digite seu e-mail e senha para acessar sua carteira.</p>
+          </div>
+
+          <form id="form-auth-login" class="form-grid">
+            <div class="field-group">
+              <label for="login-email">E-mail</label>
+              <input
+                type="email"
+                id="login-email"
+                name="email"
+                class="input-control"
+                placeholder="seuemail@exemplo.com"
+                autocomplete="username"
+                spellcheck="false"
+                enterkeyhint="next"
+                required
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="login-password">Senha</label>
+              <div class="password-input-wrap">
+                <input
+                  type="password"
+                  id="login-password"
+                  name="password"
+                  class="input-control"
+                  placeholder="Digite sua senha"
+                  autocomplete="current-password"
+                  enterkeyhint="done"
+                  required
+                >
+                <button type="button" class="btn-toggle-pass" data-toggle-pass="login-password" aria-label="Mostrar ou ocultar senha">
+                  Mostrar
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block btn-lg">
+              Entrar
+            </button>
+          </form>
+
+          <!-- Acesso Rápido para Contas já cadastradas no Banco Local -->
+          <div class="quick-access-box" id="quick-access-container">
+            <span class="quick-access-title">Acesso rápido (Contas disponíveis):</span>
+            <div class="quick-users-list" id="quick-users-list">
+              <span class="field-hint">Carregando contas...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ABA 2: CRIAR CONTA (SIMPLES E DIRETO) -->
+        <div id="panel-register" class="auth-tab-panel" role="tabpanel" aria-labelledby="tab-btn-register">
+          <div class="auth-panel-header">
+            <h2>Criar Nova Conta</h2>
+            <p>Preencha seus dados básicos para começar.</p>
+          </div>
+
+          <form id="form-auth-register" class="form-grid">
+            <div class="field-group">
+              <label for="reg-name">Nome Completo</label>
+              <input
+                type="text"
+                id="reg-name"
+                name="fullname"
+                class="input-control"
+                placeholder="Ex: Gabriel Silva"
+                autocomplete="name"
+                enterkeyhint="next"
+                required
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="reg-email">E-mail</label>
+              <input
+                type="email"
+                id="reg-email"
+                name="email"
+                class="input-control"
+                placeholder="voce@exemplo.com"
+                autocomplete="username"
+                spellcheck="false"
+                enterkeyhint="next"
+                required
+              >
+            </div>
+
+            <div class="form-row-2">
+              <div class="field-group">
+                <label for="reg-phone">WhatsApp (Opcional)</label>
+                <input
+                  type="tel"
+                  id="reg-phone"
+                  name="phone"
+                  class="input-control"
+                  placeholder="5511999999999"
+                  autocomplete="tel"
+                  inputmode="tel"
+                  enterkeyhint="next"
+                >
+              </div>
+
+              <div class="field-group">
+                <label for="reg-password">Senha</label>
+                <div class="password-input-wrap">
+                  <input
+                    type="password"
+                    id="reg-password"
+                    name="new-password"
+                    class="input-control"
+                    placeholder="Mínimo 4 caracteres"
+                    autocomplete="new-password"
+                    minlength="4"
+                    enterkeyhint="done"
+                    required
+                  >
+                  <button type="button" class="btn-toggle-pass" data-toggle-pass="reg-password" aria-label="Mostrar ou ocultar senha">
+                    Mostrar
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block btn-lg">
+              Criar Conta
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       APLICAÇÃO PRINCIPAL (VISÍVEL APÓS ENTRAR)
+       ==================================================================== -->
+  <div id="app-shell" class="app-layout hidden">
+    <!-- BARRA LATERAL ESQUERDA -->
+    <aside class="sidebar" aria-label="Navegação Principal">
+      <div>
+        <!-- Cabeçalho da Marca com a Logo Oficial -->
+        <div class="brand-box">
+          <img src="favicon.png" alt="Ícone Criptfólio" class="brand-logo-img">
+          <div class="brand-titles">
+            <span class="brand-name">CRIPTFÓLIO</span>
+            <span class="brand-sub">GESTÃO DE ATIVOS</span>
+          </div>
+        </div>
+
+        <!-- Menu de Navegação -->
+        <p class="sidebar-section-title">PAINEL DO INVESTIDOR</p>
+        <ul class="nav-list" role="tablist">
+          <li>
+            <button type="button" class="nav-btn active" data-view="overview" role="tab" aria-selected="true">
+              <span class="nav-dot"></span>
+              <span>Visão Geral</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="transactions" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Compra e Venda</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="wallets" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Minhas Carteiras</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="analytics" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Metas de Patrimônio</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="simulator" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Simulador de Aportes</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="alerts" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Alertas no WhatsApp</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="market" role="tab" aria-selected="false">
+              <span class="nav-dot"></span>
+              <span>Mercado e Cotações</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+
+      <!-- Perfil do Usuário Logado e Botão Sair -->
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div class="user-card-left">
+            <div class="user-avatar" id="sidebar-user-initials">IN</div>
+            <div class="user-info">
+              <div class="user-name" id="sidebar-user-name">Investidor</div>
+              <div class="user-role" id="sidebar-user-email">investidor@criptfolio.com</div>
+            </div>
+          </div>
+          <div class="user-card-actions">
+            <button type="button" class="user-switch-btn" id="btn-logout" title="Sair ou trocar de conta e definições">
+              Sair
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <main class="main-workspace">
+      <!-- Barra Superior Limpa e Objetiva -->
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <h1 id="page-main-title">Visão Geral do Patrimônio</h1>
+          <p class="topbar-subtitle">
+            Carteira ativa: <strong id="active-wallet-badge">Carteira Principal</strong> · Atualizado às <span id="last-refresh-time">--:--</span>
+          </p>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="wallet-picker-group">
+            <label for="wallet-selector" class="sr-only">Carteira Ativa</label>
+            <select id="wallet-selector" class="select-control" aria-label="Selecionar Carteira">
+              <option value="">Carregando carteiras...</option>
+            </select>
+          </div>
+
+          <button type="button" class="btn btn-outline" id="btn-new-wallet-top">
+            + Nova Carteira
+          </button>
+
+          <button type="button" class="btn btn-primary" id="btn-quick-transaction">
+            + Registrar Ordem
+          </button>
+        </div>
+      </header>
+
+      <!-- ==================================================================
+           ABA 1: VISÃO GERAL (ENXUTA, LIMPA E FOCADA EM CRIPTO)
+           ================================================================== -->
+      <section id="view-overview" class="view-section active" aria-label="Visão Geral">
+        <!-- Linha 1: 4 Indicadores Essenciais -->
+        <div class="kpi-grid-4">
+          <article class="kpi-card">
+            <span class="kpi-label">PATRIMÔNIO ATUAL</span>
+            <div class="kpi-value" id="kpi-patrimonio">R$ 0,00</div>
+            <div class="kpi-footer">
+              <span class="badge-pill badge-neutral" id="kpi-tipo-carteira">Carteira Real</span>
+              <span class="kpi-context" id="kpi-caixa-pill">Em custódia</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">TOTAL INVESTIDO</span>
+            <div class="kpi-value" id="kpi-total-investido">R$ 0,00</div>
+            <div class="kpi-footer">
+              <span class="badge-pill badge-neutral" id="kpi-ordens-pill">0 ordens</span>
+              <span class="kpi-context">Custo total de aquisição</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">LUCRO / PREJUÍZO</span>
+            <div class="kpi-value accent-green" id="kpi-rentabilidade">+0,00%</div>
+            <div class="kpi-footer">
+              <span class="badge-pill badge-pos" id="kpi-lucro-brl-pill">R$ 0,00</span>
+              <span class="kpi-context">Resultado líquido</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">COMPOSIÇÃO E META</span>
+            <div class="kpi-value" id="kpi-qtd-ativos">0 Moedas</div>
+            <div class="kpi-footer">
+              <span class="badge-pill badge-pos" id="kpi-meta-pill">Meta: --</span>
+              <span class="kpi-context" id="kpi-maior-posicao">Maior posição: --</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- Linha 2: 2 Gráficos Claros (Evolução do Patrimônio + Distribuição em Rosca) -->
+        <div class="overview-charts-grid">
+          <!-- Gráfico 1: Evolução Patrimonial -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Evolução do Patrimônio</h2>
+                <p class="panel-subtitle">Valor atualizado da carteira comparado ao valor total investido (R$)</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-snapshot-today" title="Registrar valor de hoje no histórico">
+                Registrar Valor de Hoje
+              </button>
+            </div>
+
+            <div class="chart-box-lg">
+              <canvas id="chartEvolutionArea"></canvas>
+            </div>
+          </article>
+
+          <!-- Gráfico 2: Distribuição da Carteira (Rosca) -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Distribuição por Moeda</h2>
+                <p class="panel-subtitle">Participação de cada criptoativo no seu patrimônio</p>
+              </div>
+            </div>
+
+            <div class="allocation-panel-body">
+              <div class="doughnut-wrap">
+                <canvas id="chartAllocationDoughnut"></canvas>
+              </div>
+              <div class="allocation-legend-list" id="allocation-legend-list">
+                <!-- Preenchido via JS -->
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Linha 3: Tabela Limpa dos Ativos da Carteira -->
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Meus Ativos na Carteira</h2>
+              <p class="panel-subtitle">Posição detalhada, preço médio de compra, cotação atual e resultado por moeda</p>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="caption-assets-breakdown" class="table-wrapper">
+            <table class="scorecard-table" style="--label-2:'Quantidade'; --label-3:'Preço Médio'; --label-4:'Cotação Atual'; --label-5:'Patrimônio'; --label-6:'Lucro / Prejuízo'; --label-7:'Variação 24h';">
+              <caption id="caption-assets-breakdown">Ativos presentes na carteira selecionada</caption>
+              <thead>
+                <tr>
+                  <th scope="col">MOEDA</th>
+                  <th scope="col" class="num">QUANTIDADE</th>
+                  <th scope="col" class="num">PREÇO MÉDIO</th>
+                  <th scope="col" class="num">COTAÇÃO ATUAL</th>
+                  <th scope="col" class="num">VALOR NA CARTEIRA</th>
+                  <th scope="col" class="num">RESULTADO</th>
+                  <th scope="col" class="num">ÚLTIMAS 24H</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-overview-assets">
+                <tr>
+                  <td colspan="7">Carregando ativos da carteira...</td>
+                </tr>
+              </tbody>
+              <tfoot id="tfoot-overview-assets">
+                <tr>
+                  <th scope="row">TOTAL DA CARTEIRA</th>
+                  <td class="num" id="tfoot-assets-count">0 moedas</td>
+                  <td class="num" id="tfoot-invested-total">Investido: R$ 0,00</td>
+                  <td class="num">—</td>
+                  <td class="num" id="tfoot-current-total">R$ 0,00</td>
+                  <td class="num" id="tfoot-profit-brl">R$ 0,00</td>
+                  <td class="num" id="tfoot-profit-pct">+0,00%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================================================================
+           ABA 2: COMPRA E VENDA (ORDENS E TRANSAÇÕES)
+           ================================================================== -->
+      <section id="view-transactions" class="view-section" aria-label="Compra e Venda">
+        <div class="split-console-grid">
+          <!-- Formulário Lateral: Registrar Compra ou Venda -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Registrar Compra ou Venda</h2>
+                <p class="panel-subtitle">O preço médio e o saldo da carteira são recalculados automaticamente</p>
+              </div>
+            </div>
+
+            <form id="form-inline-transaction" class="form-grid">
+              <div class="field-group">
+                <label for="tx-moeda-select">Criptomoeda</label>
+                <select id="tx-moeda-select" class="select-control" required>
+                  <option value="bitcoin" data-symbol="BTC">Bitcoin (BTC)</option>
+                  <option value="ethereum" data-symbol="ETH">Ethereum (ETH)</option>
+                  <option value="solana" data-symbol="SOL">Solana (SOL)</option>
+                </select>
+              </div>
+
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="tx-tipo">Tipo de Operação</label>
+                  <select id="tx-tipo" class="select-control" required>
+                    <option value="compra">Compra (Aporte)</option>
+                    <option value="venda">Venda (Realização)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="tx-simbolo">Sigla</label>
+                  <input type="text" id="tx-simbolo" class="input-control" value="BTC" readonly required maxlength="10">
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="tx-quantidade">Quantidade</label>
+                  <input type="number" id="tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="Ex: 0.025" required>
+                </div>
+                <div class="field-group">
+                  <label for="tx-preco">Preço UnitárioPago (R$)</label>
+                  <input type="number" id="tx-preco" class="input-control" step="0.01" min="0.01" placeholder="Ex: 360000.00" required>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="tx-taxa">Taxa da Corretora / Rede (R$)</label>
+                <input type="number" id="tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
+                <span class="field-hint" id="tx-live-price-hint">Consultando cotação atual...</span>
+              </div>
+
+              <div class="form-actions-row">
+                <button type="button" class="btn btn-outline" id="btn-fill-live-price">
+                  Preencher Cotação Atual
+                </button>
+                <button type="submit" class="btn btn-primary">
+                  Salvar Operação
+                </button>
+              </div>
+            </form>
+          </article>
+
+          <!-- Tabela: Histórico de Transações -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Histórico de Operações</h2>
+                <p class="panel-subtitle">Todas as compras e vendas registradas na carteira selecionada</p>
+              </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="caption-tx-history" class="table-wrapper">
+              <table class="scorecard-table" style="--label-2:'Operação'; --label-3:'Quantidade'; --label-4:'Preço Unitário'; --label-5:'Valor Total'; --label-6:'Ação';">
+                <caption id="caption-tx-history">Histórico de compras e vendas da carteira</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">MOEDA / DATA</th>
+                    <th scope="col">OPERAÇÃO</th>
+                    <th scope="col" class="num">QUANTIDADE</th>
+                    <th scope="col" class="num">PREÇO UNITÁRIO</th>
+                    <th scope="col" class="num">VALOR TOTAL</th>
+                    <th scope="col" class="num">AÇÃO</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-transactions-list">
+                  <tr>
+                    <td colspan="6">Carregando operações...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           ABA 3: MINHAS CARTEIRAS (REAIS E SIMULADAS)
+           ================================================================== -->
+      <section id="view-wallets" class="view-section" aria-label="Minhas Carteiras">
+        <div class="split-console-grid">
+          <!-- Criar Nova Carteira -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Criar Nova Carteira</h2>
+                <p class="panel-subtitle">Separe seus investimentos reais de carteiras de simulação e estudo</p>
+              </div>
+            </div>
+
+            <form id="form-create-wallet" class="form-grid">
+              <div class="field-group">
+                <label for="wallet-nome">Nome da Carteira</label>
+                <input type="text" id="wallet-nome" class="input-control" placeholder="Ex: Carteira Longo Prazo" required>
+              </div>
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="wallet-tipo">Modalidade</label>
+                  <select id="wallet-tipo" class="select-control">
+                    <option value="real">Real (Patrimônio Próprio)</option>
+                    <option value="simulada">Simulada (Saldo Fictício)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="wallet-saldo">Saldo Inicial em Caixa (R$)</label>
+                  <input type="number" id="wallet-saldo" class="input-control" step="100" min="0" value="0.00">
+                </div>
+              </div>
+              <span class="field-hint">Carteiras simuladas começam automaticamente com R$ 10.000,00 caso o saldo inicial fique em zero.</span>
+              <button type="submit" class="btn btn-primary">
+                + Criar Carteira
+              </button>
+            </form>
+          </article>
+
+          <!-- Lista Comparativa de Carteiras -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Todas as Minhas Carteiras</h2>
+                <p class="panel-subtitle">Compare o desempenho e escolha qual carteira deseja visualizar no painel</p>
+              </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="caption-wallets-table" class="table-wrapper">
+              <table class="scorecard-table">
+                <caption id="caption-wallets-table">Carteiras cadastradas pelo investidor</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">NOME DA CARTEIRA</th>
+                    <th scope="col">MODALIDADE</th>
+                    <th scope="col" class="num">TOTAL INVESTIDO</th>
+                    <th scope="col" class="num">PATRIMÔNIO ATUAL</th>
+                    <th scope="col" class="num">RESULTADO</th>
+                    <th scope="col" class="num">AÇÃO</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-wallets-overview">
+                  <tr>
+                    <td colspan="6">Carregando carteiras...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           ABA 4: METAS DE PATRIMÔNIO
+           ================================================================== -->
+      <section id="view-analytics" class="view-section" aria-label="Metas de Patrimônio">
+        <div class="split-console-grid">
+          <!-- Formulário: Nova Meta -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Nova Meta de Patrimônio</h2>
+                <p class="panel-subtitle">Defina um objetivo financeiro e acompanhe a evolução da sua carteira</p>
+              </div>
+            </div>
+
+            <form id="form-create-goal" class="form-grid">
+              <div class="field-group">
+                <label for="goal-titulo">Nome da Meta</label>
+                <input type="text" id="goal-titulo" class="input-control" placeholder="Ex: Alcançar R$ 100.000 em Cripto" required>
+              </div>
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="goal-valor">Valor Alvo (R$)</label>
+                  <input type="number" id="goal-valor" class="input-control" step="100" min="100" placeholder="100000" required>
+                </div>
+                <div class="field-group">
+                  <label for="goal-prazo">Data Planejada (Opcional)</label>
+                  <input type="date" id="goal-prazo" class="input-control">
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">
+                + Salvar Meta
+              </button>
+            </form>
+          </article>
+
+          <!-- Lista de Metas -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Progresso das Minhas Metas</h2>
+                <p class="panel-subtitle">Calculado automaticamente com base no seu patrimônio atual em Reais</p>
+              </div>
+            </div>
+
+            <div class="goals-cards-grid" id="goals-list-container">
+              <!-- Renderizado via JS -->
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           ABA 5: SIMULADOR DE APORTES MENSAIS
+           ================================================================== -->
+      <section id="view-simulator" class="view-section" aria-label="Simulador de Aportes Mensais">
+        <div class="split-console-grid">
+          <!-- Parâmetros da Simulação -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Simulador de Aportes Mensais</h2>
+                <p class="panel-subtitle">Descubra quanto seu patrimônio pode crescer investindo todo mês</p>
+              </div>
+            </div>
+
+            <form id="form-simulator" class="form-grid">
+              <div class="field-group">
+                <label for="sim-inicial">Valor Inicial Já Investido (R$)</label>
+                <input type="number" id="sim-inicial" class="input-control" step="100" min="0" value="5000" required>
+              </div>
+              <div class="field-group">
+                <label for="sim-aporte">Aporte Mensal (R$)</label>
+                <input type="number" id="sim-aporte" class="input-control" step="50" min="10" value="1000" required>
+              </div>
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="sim-meses">Tempo (Meses)</label>
+                  <input type="number" id="sim-meses" class="input-control" min="1" max="360" value="36" required>
+                </div>
+                <div class="field-group">
+                  <label for="sim-taxa">Rentabilidade Mensal (%)</label>
+                  <input type="number" id="sim-taxa" class="input-control" step="0.1" min="-50" max="50" value="1.8" required>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">
+                Calcular Projeção
+              </button>
+            </form>
+
+            <div class="gauge-subcards" style="margin-top:16px;">
+              <div class="mini-stat-box">
+                <div class="mini-stat-label">Total Tirado do Bolso</div>
+                <div class="mini-stat-val" id="sim-res-aportado">R$ 0,00</div>
+                <div class="mini-stat-note">Inicial + Aportes mensais</div>
+              </div>
+              <div class="mini-stat-box">
+                <div class="mini-stat-label">Patrimônio Final Estimado</div>
+                <div class="mini-stat-val" id="sim-res-final">R$ 0,00</div>
+                <div class="mini-stat-note" id="sim-res-juros">+R$ 0,00 em rendimentos</div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Gráfico da Projeção -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Curva de Crescimento Projetada</h2>
+                <p class="panel-subtitle">Comparação mês a mês entre o valor aportado e o patrimônio com juros compostos</p>
+              </div>
+            </div>
+
+            <div class="chart-box-lg" style="height:320px;">
+              <canvas id="chartSimulatorProjection"></canvas>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           ABA 6: ALERTAS NO WHATSAPP
+           ================================================================== -->
+      <section id="view-alerts" class="view-section" aria-label="Alertas no WhatsApp">
+        <div class="split-console-grid">
+          <!-- Configurar Número e Moedas -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Resumo Semanal no WhatsApp</h2>
+                <p class="panel-subtitle">Receba toda segunda-feira às 09:00 o desempenho da sua carteira e das moedas escolhidas</p>
+              </div>
+            </div>
+
+            <form id="form-update-phone" class="form-grid" style="margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--border-subtle);">
+              <div class="field-group">
+                <label for="alert-phone">Seu Número de WhatsApp (com DDD)</label>
+                <div style="display:flex; gap:8px;">
+                  <input type="tel" id="alert-phone" class="input-control" placeholder="5511999999999" style="flex:1;" required>
+                  <button type="submit" class="btn btn-outline">Salvar Número</button>
+                </div>
+              </div>
+            </form>
+
+            <form id="form-add-watched-coin" class="form-grid">
+              <div class="field-group">
+                <label for="watch-coin-select">Adicionar Moeda ao Monitoramento</label>
+                <div style="display:flex; gap:8px;">
+                  <select id="watch-coin-select" class="select-control" style="flex:1;"></select>
+                  <button type="submit" class="btn btn-primary">+ Acompanhar</button>
+                </div>
+              </div>
+            </form>
+
+            <div style="margin-top:18px; display:flex; flex-direction:column; gap:10px;">
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-outline" id="btn-test-whatsapp" style="flex:1;">
+                  Enviar Mensagem de Teste
+                </button>
+                <button type="button" class="btn btn-primary" id="btn-send-weekly-report" style="flex:1;">
+                  Enviar Resumo Agora
+                </button>
+              </div>
+              <span class="field-hint">Prévia da mensagem que será enviada para o seu WhatsApp:</span>
+              <div class="whatsapp-preview-box" id="whatsapp-report-preview">Carregando prévia do relatório...</div>
+            </div>
+          </article>
+
+          <!-- Lista de Moedas Acompanhadas -->
+          <article class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Moedas Monitoradas</h2>
+                <p class="panel-subtitle">Cotações e variações das moedas incluídas no seu alerta semanal</p>
+              </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="caption-watched-coins" class="table-wrapper">
+              <table class="scorecard-table">
+                <caption id="caption-watched-coins">Moedas acompanhadas no radar</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">MOEDA</th>
+                    <th scope="col" class="num">PREÇO ATUAL</th>
+                    <th scope="col" class="num">ÚLTIMAS 24H</th>
+                    <th scope="col" class="num">ÚLTIMOS 7 DIAS</th>
+                    <th scope="col" class="num">AÇÃO</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-watched-coins">
+                  <tr>
+                    <td colspan="5">Carregando moedas monitoradas...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           ABA 7: MERCADO E COTAÇÕES AO VIVO
+           ================================================================== -->
+      <section id="view-market" class="view-section" aria-label="Mercado e Cotações">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Cotações do Mercado em Tempo Real (BRL)</h2>
+              <p class="panel-subtitle" id="market-status-info">Preços atualizados diretamente da CoinGecko em Reais</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-quotes">
+              Atualizar Preços
+            </button>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="caption-live-market" class="table-wrapper">
+            <table class="scorecard-table">
+              <caption id="caption-live-market">Tabela de preços das principais criptomoedas em Reais</caption>
+              <thead>
+                <tr>
+                  <th scope="col">CRIPTOMOEDA</th>
+                  <th scope="col">SIGLA</th>
+                  <th scope="col" class="num">PREÇO EM REAIS</th>
+                  <th scope="col" class="num">VARIAÇÃO 24H</th>
+                  <th scope="col" class="num">VARIAÇÃO 7 DIAS</th>
+                  <th scope="col" class="num">AÇÃO RÁPIDA</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-market-quotes">
+                <tr>
+                  <td colspan="6">Consultando cotações do mercado...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: REGISTRAR NOVA ORDEM RÁPIDA (<dialog> nativo)
+       ====================================================================== -->
+  <dialog id="modal-quick-tx" closedby="any" aria-labelledby="modal-tx-title">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h1 id="modal-tx-title">Registrar Compra ou Venda</h1>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-close-tx-modal">Fechar</button>
+      </div>
+
+      <form id="form-modal-transaction" class="form-grid">
+        <div class="field-group">
+          <label for="modal-tx-moeda">Criptomoeda</label>
+          <select id="modal-tx-moeda" class="select-control" autofocus required></select>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field-group">
+            <label for="modal-tx-tipo">Operação</label>
+            <select id="modal-tx-tipo" class="select-control" required>
+              <option value="compra">Compra</option>
+              <option value="venda">Venda</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="modal-tx-quantidade">Quantidade</label>
+            <input type="number" id="modal-tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="0.05" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field-group">
+            <label for="modal-tx-preco">Preço Unitário (R$)</label>
+            <input type="number" id="modal-tx-preco" class="input-control" step="0.01" min="0.01" required>
+          </div>
+          <div class="field-group">
+            <label for="modal-tx-taxa">Taxa (R$)</label>
+            <input type="number" id="modal-tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-outline" id="btn-cancel-tx-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Confirmar Operação</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Avisos Flutuantes (Toasts) -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+</body>
+</html>

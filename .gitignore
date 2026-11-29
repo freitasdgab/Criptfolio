@@ -1,0 +1,15 @@
+# Ambiente virtual e Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Variáveis de ambiente e segredos
+.env
+
+# Logs e arquivos temporários
+*.log
+.DS_Store
+Thumbs.db
+insurance-claims-operations-scorecard-loss-performance-dashboard-interface/

@@ -1,0 +1,1523 @@
+/**
+ * ============================================================================
+ * CRIPTFOLIO — GESTÃO INTELIGENTE DE CRIPTOATIVOS (FRONT-END JS)
+ * - Fluxo de Entrada: Login, Cadastro com Definições Iniciais e Acesso Rápido
+ * - Visão Geral Despoluída: 4 Indicadores, Gráfico de Evolução, Rosca de
+ *   Distribuição por Moeda e Tabela de Ativos
+ * - 100% em Português (pt-BR)
+ * ============================================================================
+ */
+
+const API_BASE = (() => {
+  if (window.location.port === "8000") {
+    return window.location.origin;
+  }
+  return "http://127.0.0.1:8000";
+})();
+
+const state = {
+  autenticado: sessionStorage.getItem("criptfolio_autenticado") === "true",
+  usuarioId: Number(localStorage.getItem("criptfolio_usuario_id")) || 0,
+  carteiraId: Number(localStorage.getItem("criptfolio_carteira_id")) || 0,
+  preferenciaCarteiraLogin: "ultima",
+  usuarios: [],
+  carteiras: [],
+  catalogoMoedas: [],
+  resumoCarteira: null,
+  dashboardUsuario: null,
+  metas: [],
+  moedasAcompanhadas: [],
+  charts: {
+    allocation: null,
+    evolution: null,
+    simulator: null,
+  },
+};
+
+/* ==========================================================================
+   FORMATADORES (Reais BRL, Percentual, Quantidade)
+   ========================================================================== */
+const fmtBRL = (val) =>
+  new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(val || 0));
+
+const fmtCompactBRL = (val) => {
+  const num = Number(val || 0);
+  if (Math.abs(num) >= 1_000_000) {
+    return `R$ ${(num / 1_000_000).toFixed(2).replace(".", ",")} mi`;
+  }
+  if (Math.abs(num) >= 10_000) {
+    return `R$ ${(num / 1_000).toFixed(1).replace(".", ",")} mil`;
+  }
+  return fmtBRL(num);
+};
+
+const fmtPct = (val, showSign = true) => {
+  const num = Number(val || 0);
+  const sign = showSign && num > 0 ? "+" : "";
+  return `${sign}${num.toFixed(2).replace(".", ",")}%`;
+};
+
+const fmtQtd = (val) => {
+  const num = Number(val || 0);
+  if (num >= 1) return num.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+  return num.toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+};
+
+function showToast(message, isError = false) {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = `toast-msg${isError ? " error" : ""}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 4000);
+}
+
+/* ==========================================================================
+   COMUNICAÇÃO COM A API FASTAPI
+   ========================================================================== */
+async function apiFetch(endpoint, options = {}) {
+  const url = `${API_BASE}${endpoint}`;
+  const config = {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  };
+  const response = await fetch(url, config);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const msg = data.detail || `Erro HTTP ${response.status}`;
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+/* ==========================================================================
+   TELA DE ENTRADA (LOGIN, CADASTRO E DEFINIÇÕES INICIAIS)
+   ========================================================================== */
+function alternarTelaAutenticacao(mostrarPainel) {
+  const authScreen = document.getElementById("auth-screen");
+  const appShell = document.getElementById("app-shell");
+
+  if (mostrarPainel) {
+    authScreen?.classList.add("hidden");
+    appShell?.classList.remove("hidden");
+  } else {
+    appShell?.classList.add("hidden");
+    authScreen?.classList.remove("hidden");
+  }
+}
+
+function setupAuthScreen() {
+  const tabLogin = document.getElementById("tab-btn-login");
+  const tabRegister = document.getElementById("tab-btn-register");
+  const panelLogin = document.getElementById("panel-login");
+  const panelRegister = document.getElementById("panel-register");
+
+  const ativarAbaAuth = (modo) => {
+    const isLogin = modo === "login";
+    tabLogin?.classList.toggle("active", isLogin);
+    tabLogin?.setAttribute("aria-selected", isLogin ? "true" : "false");
+    tabRegister?.classList.toggle("active", !isLogin);
+    tabRegister?.setAttribute("aria-selected", !isLogin ? "true" : "false");
+
+    panelLogin?.classList.toggle("active", isLogin);
+    panelRegister?.classList.toggle("active", !isLogin);
+  };
+
+  tabLogin?.addEventListener("click", () => ativarAbaAuth("login"));
+  tabRegister?.addEventListener("click", () => ativarAbaAuth("register"));
+
+  // Botões "Mostrar / Ocultar" senha (modern-web-guidance: autofill-sign-in-form)
+  document.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-toggle-pass");
+      const input = document.getElementById(targetId);
+      if (!input) return;
+      const isPassword = input.type === "password";
+      input.type = isPassword ? "text" : "password";
+      btn.textContent = isPassword ? "Ocultar" : "Mostrar";
+    });
+  });
+
+  // Submissão de Login
+  document.getElementById("form-auth-login")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("login-email").value.trim();
+    const senha = document.getElementById("login-password").value;
+
+    try {
+      const usuario = await apiFetch("/usuarios/login", {
+        method: "POST",
+        body: JSON.stringify({ email, senha }),
+      });
+
+      await concluirEntradaUsuario(usuario, `Bem-vindo, ${usuario.nome}!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Submissão de Cadastro Simples (Nome, E-mail, WhatsApp, Senha)
+  document.getElementById("form-auth-register")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nome = document.getElementById("reg-name").value.trim();
+    const telefone = document.getElementById("reg-phone").value.trim() || null;
+    const email = document.getElementById("reg-email").value.trim();
+    const senha = document.getElementById("reg-password").value;
+
+    try {
+      const novoUsuario = await apiFetch("/usuarios", {
+        method: "POST",
+        body: JSON.stringify({
+          nome,
+          email,
+          senha,
+          telefone_whatsapp: telefone,
+        }),
+      });
+
+      state.carteiraId = 0;
+      await concluirEntradaUsuario(
+        novoUsuario,
+        `Conta criada com sucesso! Bem-vindo, ${novoUsuario.nome}.`
+      );
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Botão Sair na Barra Lateral
+  document.getElementById("btn-logout")?.addEventListener("click", async () => {
+    state.autenticado = false;
+    sessionStorage.removeItem("criptfolio_autenticado");
+    alternarTelaAutenticacao(false);
+    await carregarContasAcessoRapido();
+    showToast("Você saiu da conta.");
+  });
+}
+
+async function carregarContasAcessoRapido() {
+  const container = document.getElementById("quick-users-list");
+  if (!container) return;
+
+  try {
+    const usuarios = await apiFetch("/usuarios");
+    state.usuarios = usuarios;
+
+    if (!usuarios.length) {
+      container.innerHTML = `<span class="field-hint">Nenhuma conta cadastrada ainda. Clique na aba "Criar Conta e Definir Perfil".</span>`;
+      return;
+    }
+
+    container.innerHTML = usuarios
+      .map(
+        (u) => `
+          <button type="button" class="quick-user-chip" data-quick-uid="${u.id}">
+            Entrar como ${u.nome}
+          </button>
+        `
+      )
+      .join("");
+
+    container.querySelectorAll("[data-quick-uid]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = Number(btn.getAttribute("data-quick-uid"));
+        const u = state.usuarios.find((item) => item.id === uid);
+        if (!u) return;
+
+        const prefEl = document.getElementById("login-wallet-pref");
+        state.preferenciaCarteiraLogin = prefEl ? prefEl.value : "ultima";
+        await concluirEntradaUsuario(u, `Sessão iniciada como ${u.nome}`);
+      });
+    });
+  } catch {
+    container.innerHTML = `<span class="field-hint">Servidor FastAPI offline em ${API_BASE}. Inicie o servidor para carregar suas contas.</span>`;
+  }
+}
+
+async function concluirEntradaUsuario(usuario, mensagemBoasVindas) {
+  state.usuarioId = usuario.id;
+  state.autenticado = true;
+  localStorage.setItem("criptfolio_usuario_id", String(usuario.id));
+  sessionStorage.setItem("criptfolio_autenticado", "true");
+
+  atualizarCardUsuarioSidebar(usuario);
+  alternarTelaAutenticacao(true);
+
+  await carregarCatalogoMoedas();
+  await recarregarDashboardCompleto(true);
+
+  if (mensagemBoasVindas) {
+    showToast(mensagemBoasVindas);
+  }
+}
+
+/* ==========================================================================
+   NAVEGAÇÃO ENTRE AS ABAS DO MENU LATERAL
+   ========================================================================== */
+function setupNavigation() {
+  const buttons = document.querySelectorAll(".nav-btn[data-view]");
+  const views = document.querySelectorAll(".view-section");
+
+  const viewTitles = {
+    overview: "Visão Geral do Patrimônio",
+    transactions: "Registrar Compra e Venda",
+    wallets: "Minhas Carteiras (Reais e Simuladas)",
+    analytics: "Metas de Patrimônio",
+    simulator: "Simulador de Aportes Mensais",
+    alerts: "Resumo e Alertas no WhatsApp",
+    market: "Cotações do Mercado em Tempo Real",
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.view;
+      buttons.forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+      views.forEach((v) => {
+        v.classList.toggle("active", v.id === `view-${target}`);
+      });
+
+      const titleEl = document.getElementById("page-main-title");
+      if (titleEl && viewTitles[target]) {
+        titleEl.textContent = viewTitles[target];
+      }
+
+      if (target === "market") {
+        carregarCotacoesMercado();
+      } else if (target === "simulator") {
+        executarSimulacaoAportes();
+      } else if (target === "alerts") {
+        carregarRadarEAlertas();
+      }
+    });
+  });
+}
+
+/* ==========================================================================
+   MODAL <DIALOG> DE NOVA ORDEM RÁPIDA
+   ========================================================================== */
+function setupDialogs() {
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      );
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = outside(e, dialog);
+      });
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && outside(e, dialog)) dialog.close();
+      });
+    }
+  }
+
+  const modalTx = document.getElementById("modal-quick-tx");
+  document.getElementById("btn-quick-transaction")?.addEventListener("click", () => {
+    atualizarPrecoSugeridoModal();
+    modalTx?.showModal();
+  });
+  document.getElementById("btn-close-tx-modal")?.addEventListener("click", () => modalTx?.close());
+  document.getElementById("btn-cancel-tx-modal")?.addEventListener("click", () => modalTx?.close());
+
+  document.getElementById("btn-new-wallet-top")?.addEventListener("click", () => {
+    document.querySelector('.nav-btn[data-view="wallets"]')?.click();
+    document.getElementById("wallet-nome")?.focus();
+  });
+}
+
+/* ==========================================================================
+   CATÁLOGO DE CRIPTOMOEDAS E COTAÇÕES SUGERIDAS
+   ========================================================================== */
+async function carregarCatalogoMoedas() {
+  try {
+    const catalogo = await apiFetch("/precos/catalogo");
+    state.catalogoMoedas = catalogo;
+  } catch {
+    state.catalogoMoedas = [
+      { moeda_id: "bitcoin", simbolo: "BTC", nome: "Bitcoin" },
+      { moeda_id: "ethereum", simbolo: "ETH", nome: "Ethereum" },
+      { moeda_id: "solana", simbolo: "SOL", nome: "Solana" },
+      { moeda_id: "binancecoin", simbolo: "BNB", nome: "BNB" },
+      { moeda_id: "ripple", simbolo: "XRP", nome: "XRP" },
+      { moeda_id: "cardano", simbolo: "ADA", nome: "Cardano" },
+    ];
+  }
+
+  const selects = [
+    document.getElementById("tx-moeda-select"),
+    document.getElementById("modal-tx-moeda"),
+    document.getElementById("watch-coin-select"),
+  ];
+
+  selects.forEach((sel) => {
+    if (!sel) return;
+    sel.innerHTML = state.catalogoMoedas
+      .map(
+        (m) =>
+          `<option value="${m.moeda_id}" data-symbol="${m.simbolo}">${m.nome} (${m.simbolo})</option>`
+      )
+      .join("");
+  });
+
+  atualizarHintPrecoInline();
+}
+
+async function atualizarHintPrecoInline() {
+  const txSelect = document.getElementById("tx-moeda-select");
+  const hint = document.getElementById("tx-live-price-hint");
+  if (!txSelect || !hint) return;
+  const moedaId = txSelect.value || "bitcoin";
+  try {
+    const dados = await apiFetch(`/precos/${moedaId}`);
+    hint.textContent = `Cotação atual (${dados.simbolo}): ${fmtBRL(dados.preco_atual_brl)} (24h: ${fmtPct(dados.variacao_24h_pct)})`;
+    hint.dataset.livePrice = dados.preco_atual_brl;
+    const precoInput = document.getElementById("tx-preco");
+    if (precoInput && !precoInput.value) {
+      precoInput.value = Number(dados.preco_atual_brl).toFixed(2);
+    }
+  } catch {
+    hint.textContent = "Cotação em tempo real indisponível no momento.";
+  }
+}
+
+async function atualizarPrecoSugeridoModal() {
+  const sel = document.getElementById("modal-tx-moeda");
+  const inputPreco = document.getElementById("modal-tx-preco");
+  if (!sel || !inputPreco) return;
+  try {
+    const dados = await apiFetch(`/precos/${sel.value || "bitcoin"}`);
+    inputPreco.value = Number(dados.preco_atual_brl).toFixed(2);
+  } catch {
+    // Mantém o valor digitado
+  }
+}
+
+/* ==========================================================================
+   DADOS DO USUÁRIO E CONSOLIDAÇÃO DO PAINEL
+   ========================================================================== */
+function atualizarCardUsuarioSidebar(usuario) {
+  const initialsEl = document.getElementById("sidebar-user-initials");
+  const nameEl = document.getElementById("sidebar-user-name");
+  const emailEl = document.getElementById("sidebar-user-email");
+  const phoneInput = document.getElementById("alert-phone");
+
+  const partes = (usuario.nome || "IN").trim().split(/\s+/);
+  const iniciais =
+    partes.length > 1
+      ? `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase()
+      : partes[0].slice(0, 2).toUpperCase();
+
+  if (initialsEl) initialsEl.textContent = iniciais;
+  if (nameEl) nameEl.textContent = usuario.nome;
+  if (emailEl) emailEl.textContent = usuario.email;
+  if (phoneInput) phoneInput.value = usuario.telefone_whatsapp || "";
+}
+
+async function recarregarDashboardCompleto(aplicarPreferenciaLogin = false) {
+  if (!state.usuarioId) return;
+
+  try {
+    const [dashUsuario, metas, alertasData] = await Promise.all([
+      apiFetch(`/dashboard/usuario/${state.usuarioId}`),
+      apiFetch(`/metas/usuario/${state.usuarioId}`),
+      apiFetch(`/alertas/moedas/usuario/${state.usuarioId}`),
+    ]);
+
+    state.dashboardUsuario = dashUsuario;
+    state.metas = metas;
+    state.moedasAcompanhadas = alertasData.moedas_acompanhadas || [];
+
+    if (dashUsuario.usuario) {
+      atualizarCardUsuarioSidebar(dashUsuario.usuario);
+    }
+
+    const carteirasResumos = dashUsuario.carteiras || [];
+    state.carteiras = carteirasResumos.map((c) => c.carteira);
+
+    // Se acabou de fazer login, respeita o Modo de Carteira escolhido na entrada
+    if (aplicarPreferenciaLogin && carteirasResumos.length > 0) {
+      if (state.preferenciaCarteiraLogin === "simulada") {
+        const sim = carteirasResumos.find((c) => c.carteira.tipo === "simulada");
+        if (sim) {
+          state.carteiraId = sim.carteira.id;
+        } else {
+          // Se o usuário escolheu entrar em Modo Simulado e ainda não tinha uma, cria automaticamente
+          const novaSim = await apiFetch("/carteiras", {
+            method: "POST",
+            body: JSON.stringify({
+              usuario_id: state.usuarioId,
+              nome: "Carteira Simulada",
+              tipo: "simulada",
+              saldo_inicial: 10000,
+            }),
+          });
+          state.carteiraId = novaSim.id;
+          return recarregarDashboardCompleto(false);
+        }
+      } else if (state.preferenciaCarteiraLogin === "principal") {
+        const real = carteirasResumos.find((c) => c.carteira.tipo === "real");
+        if (real) state.carteiraId = real.carteira.id;
+      }
+    }
+
+    let resumoAtivo = carteirasResumos.find((c) => c.carteira.id === state.carteiraId);
+    if (!resumoAtivo && carteirasResumos.length > 0) {
+      resumoAtivo = carteirasResumos[0];
+      state.carteiraId = resumoAtivo.carteira.id;
+    }
+    localStorage.setItem("criptfolio_carteira_id", String(state.carteiraId));
+    state.resumoCarteira = resumoAtivo || null;
+
+    // Atualiza seletor de carteiras no topo
+    const walletSelector = document.getElementById("wallet-selector");
+    if (walletSelector) {
+      walletSelector.innerHTML = carteirasResumos
+        .map((r) => {
+          const c = r.carteira;
+          const tag = c.tipo === "simulada" ? "Simulada" : "Real";
+          return `<option value="${c.id}" ${c.id === state.carteiraId ? "selected" : ""}>${c.nome} (${tag})</option>`;
+        })
+        .join("");
+    }
+
+    // Atualiza horário
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const refreshEl = document.getElementById("last-refresh-time");
+    if (refreshEl) refreshEl.textContent = timeStr;
+
+    if (state.resumoCarteira) {
+      const c = state.resumoCarteira.carteira;
+      const badgeEl = document.getElementById("active-wallet-badge");
+      if (badgeEl) {
+        badgeEl.textContent = `${c.nome} (${c.tipo === "simulada" ? "Simulada" : "Real"})`;
+      }
+
+      renderizarVisaoGeral(state.resumoCarteira, state.metas);
+      await carregarGraficoEvolucao(state.carteiraId);
+      await carregarHistoricoTransacoes(state.carteiraId);
+    }
+
+    renderizarTabelaCarteiras(carteirasResumos);
+    renderizarMetas(state.metas);
+    renderizarMoedasAcompanhadas(state.moedasAcompanhadas);
+  } catch (err) {
+    showToast(`Erro ao carregar dados: ${err.message}`, true);
+  }
+}
+
+/* ==========================================================================
+   ABA 1: VISÃO GERAL (4 INDICADORES, ROSCA DE DISTRIBUIÇÃO E TABELA)
+   ========================================================================== */
+function renderizarVisaoGeral(resumo, metas) {
+  const fin = resumo.resumo_financeiro;
+  const cart = resumo.carteira;
+  const ativos = resumo.ativos || [];
+
+  const isPos = fin.lucro_prejuizo_total_brl >= 0;
+
+  // 1. Patrimônio Atual
+  const kpiPatrimonio = document.getElementById("kpi-patrimonio");
+  const kpiTipo = document.getElementById("kpi-tipo-carteira");
+  const kpiCaixa = document.getElementById("kpi-caixa-pill");
+  if (kpiPatrimonio) kpiPatrimonio.textContent = fmtBRL(fin.patrimonio_total_brl);
+  if (kpiTipo) {
+    kpiTipo.className = `badge-pill ${cart.tipo === "simulada" ? "badge-neutral" : "badge-pos"}`;
+    kpiTipo.textContent = cart.tipo === "simulada" ? "Carteira Simulada" : "Carteira Real";
+  }
+  if (kpiCaixa) {
+    kpiCaixa.textContent =
+      cart.tipo === "simulada"
+        ? `Caixa livre: ${fmtBRL(cart.saldo_caixa_disponivel_brl)}`
+        : `Em cripto: ${fmtBRL(fin.patrimonio_cripto_brl)}`;
+  }
+
+  // 2. Total Investido
+  const kpiInvestido = document.getElementById("kpi-total-investido");
+  const kpiOrdens = document.getElementById("kpi-ordens-pill");
+  if (kpiInvestido) kpiInvestido.textContent = fmtBRL(fin.total_investido_brl);
+  if (kpiOrdens) {
+    kpiOrdens.textContent = `${fin.total_transacoes} ${fin.total_transacoes === 1 ? "operação" : "operações"}`;
+  }
+
+  // 3. Lucro / Prejuízo
+  const kpiRent = document.getElementById("kpi-rentabilidade");
+  const kpiLucroPill = document.getElementById("kpi-lucro-brl-pill");
+  if (kpiRent) {
+    kpiRent.textContent = fmtPct(fin.lucro_prejuizo_total_pct);
+    kpiRent.className = `kpi-value ${isPos ? "accent-green" : "accent-red"}`;
+  }
+  if (kpiLucroPill) {
+    kpiLucroPill.className = `badge-pill ${isPos ? "badge-pos" : "badge-neg"}`;
+    kpiLucroPill.textContent = `${isPos ? "+" : ""}${fmtBRL(fin.lucro_prejuizo_total_brl)}`;
+  }
+
+  // 4. Composição e Meta
+  const kpiAtivos = document.getElementById("kpi-qtd-ativos");
+  const kpiMetaPill = document.getElementById("kpi-meta-pill");
+  const kpiLider = document.getElementById("kpi-maior-posicao");
+
+  if (kpiAtivos) {
+    kpiAtivos.textContent = `${fin.quantidade_ativos} ${fin.quantidade_ativos === 1 ? "Moeda" : "Moedas"}`;
+  }
+  if (kpiMetaPill) {
+    if (metas && metas.length > 0) {
+      const m = metas[0];
+      kpiMetaPill.textContent = `Meta: ${Number(m.percentual_progresso).toFixed(0)}%`;
+    } else {
+      kpiMetaPill.textContent = "Sem meta definida";
+    }
+  }
+  if (kpiLider) {
+    kpiLider.textContent =
+      ativos.length > 0
+        ? `Maior: ${ativos[0].simbolo} (${ativos[0].percentual_carteira.toFixed(0)}%)`
+        : "Carteira vazia";
+  }
+
+  renderizarGraficoDistribuicaoRosca(ativos);
+  renderizarTabelaAtivosVisaoGeral(ativos, fin);
+}
+
+/* ==========================================================================
+   GRÁFICO DE DISTRIBUIÇÃO EM ROSCA (POR MOEDA)
+   ========================================================================== */
+function renderizarGraficoDistribuicaoRosca(ativos) {
+  const canvas = document.getElementById("chartAllocationDoughnut");
+  const legendContainer = document.getElementById("allocation-legend-list");
+  if (!canvas || typeof Chart === "undefined") return;
+
+  const palette = ["#047857", "#10b981", "#34d399", "#0ea5e9", "#6366f1", "#f59e0b"];
+
+  if (!ativos || ativos.length === 0) {
+    if (legendContainer) {
+      legendContainer.innerHTML = `<p style="font-size:0.82rem; color:var(--text-muted);">Você ainda não possui moedas nesta carteira. Clique em <strong>+ Registrar Ordem</strong> para adicionar seu primeiro ativo.</p>`;
+    }
+    if (state.charts.allocation) {
+      state.charts.allocation.destroy();
+    }
+    state.charts.allocation = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels: ["Carteira Vazia"],
+        datasets: [
+          {
+            data: [100],
+            backgroundColor: ["#e2e8f0"],
+            borderWidth: 0,
+            cutout: "72%",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      },
+    });
+    return;
+  }
+
+  const labels = ativos.map((a) => `${a.nome} (${a.simbolo})`);
+  const valores = ativos.map((a) => a.valor_atual_brl);
+  const colors = ativos.map((_, idx) => palette[idx % palette.length]);
+
+  if (legendContainer) {
+    legendContainer.innerHTML = ativos
+      .slice(0, 5)
+      .map((a, idx) => {
+        const cor = palette[idx % palette.length];
+        return `
+          <div class="allocation-item">
+            <div class="allocation-item-left">
+              <span class="allocation-color-dot" style="background-color:${cor};"></span>
+              <span>${a.nome} (${a.simbolo})</span>
+            </div>
+            <div class="allocation-item-right">
+              <span class="allocation-pct">${a.percentual_carteira.toFixed(1).replace(".", ",")}%</span>
+              <span class="allocation-val">${fmtBRL(a.valor_atual_brl)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (state.charts.allocation) {
+    state.charts.allocation.destroy();
+  }
+
+  state.charts.allocation = new Chart(canvas, {
+    type: "doughnut",
+    data: {
+      labels,
+      datasets: [
+        {
+          data: valores,
+          backgroundColor: colors,
+          borderColor: "#ffffff",
+          borderWidth: 2,
+          cutout: "68%",
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ` ${ctx.label}: ${fmtBRL(ctx.parsed)}`,
+          },
+        },
+      },
+    },
+  });
+}
+
+/* ==========================================================================
+   GRÁFICO DE EVOLUÇÃO DO PATRIMÔNIO
+   ========================================================================== */
+async function carregarGraficoEvolucao(carteiraId) {
+  const canvas = document.getElementById("chartEvolutionArea");
+  if (!canvas || typeof Chart === "undefined") return;
+
+  try {
+    const evoData = await apiFetch(`/evolucao/carteira/${carteiraId}`);
+    let pontos = evoData.historico || [];
+
+    if (pontos.length === 1) {
+      const unico = pontos[0];
+      const baseInv = unico.total_investido_brl;
+      const basePat = unico.valor_patrimonio_brl;
+      pontos = [
+        { data: "Início", valor_patrimonio_brl: baseInv, total_investido_brl: baseInv },
+        { data: "Semana Passada", valor_patrimonio_brl: (baseInv + basePat) / 2, total_investido_brl: baseInv },
+        { data: "Hoje", valor_patrimonio_brl: basePat, total_investido_brl: baseInv },
+      ];
+    }
+
+    const labels = pontos.map((p) => p.data);
+    const seriePatrimonio = pontos.map((p) => p.valor_patrimonio_brl);
+    const serieInvestido = pontos.map((p) => p.total_investido_brl);
+
+    if (state.charts.evolution) {
+      state.charts.evolution.destroy();
+    }
+
+    const ctx = canvas.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 0, 250);
+    gradient.addColorStop(0, "rgba(16, 185, 129, 0.38)");
+    gradient.addColorStop(1, "rgba(16, 185, 129, 0.03)");
+
+    state.charts.evolution = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Patrimônio Atualizado (R$)",
+            data: seriePatrimonio,
+            borderColor: "#059669",
+            backgroundColor: gradient,
+            borderWidth: 2.5,
+            pointBackgroundColor: "#047857",
+            pointBorderColor: "#ffffff",
+            pointBorderWidth: 2,
+            pointRadius: 4,
+            fill: true,
+            tension: 0.3,
+          },
+          {
+            label: "Total Investido (R$)",
+            data: serieInvestido,
+            borderColor: "#64748b",
+            borderWidth: 1.8,
+            borderDash: [6, 4],
+            pointRadius: 0,
+            fill: false,
+            tension: 0.1,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: "top",
+            labels: {
+              usePointStyle: true,
+              boxWidth: 8,
+              font: { size: 11, family: "Inter" },
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label: (c) => `${c.dataset.label}: ${fmtBRL(c.parsed.y)}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { font: { size: 11 } },
+          },
+          y: {
+            grid: { color: "#edf2ef" },
+            ticks: {
+              font: { size: 10 },
+              callback: (v) => fmtCompactBRL(v),
+            },
+          },
+        },
+      },
+    });
+  } catch {
+    // Silencioso caso não haja dados
+  }
+}
+
+/* ==========================================================================
+   TABELA DE ATIVOS DA CARTEIRA (VISÃO GERAL)
+   ========================================================================== */
+function renderizarTabelaAtivosVisaoGeral(ativos, fin) {
+  const tbody = document.getElementById("tbody-overview-assets");
+  if (!tbody) return;
+
+  if (!ativos || ativos.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">
+          Nenhuma criptomoeda nesta carteira ainda. Clique em <strong>+ Registrar Ordem</strong> no topo para adicionar uma compra.
+        </td>
+      </tr>
+    `;
+  } else {
+    tbody.innerHTML = ativos
+      .map((a) => {
+        const isLucro = a.lucro_prejuizo_brl >= 0;
+        const is24hPos = a.variacao_24h_pct >= 0;
+        return `
+          <tr>
+            <th scope="row">
+              <div class="asset-cell">
+                <span class="asset-dot ${isLucro ? "" : "negative"}"></span>
+                <span>${a.nome}</span>
+                <span class="asset-symbol-tag">${a.simbolo}</span>
+              </div>
+            </th>
+            <td class="num">${fmtQtd(a.quantidade)}</td>
+            <td class="num">${fmtBRL(a.preco_medio_brl)}</td>
+            <td class="num">${fmtBRL(a.preco_atual_brl)}</td>
+            <td class="num" style="font-weight:700; color:var(--text-primary);">${fmtBRL(a.valor_atual_brl)}</td>
+            <td class="num">
+              <span style="font-weight:700; color:${isLucro ? "var(--pos-text)" : "var(--neg-text)"};">
+                ${isLucro ? "+" : ""}${fmtBRL(a.lucro_prejuizo_brl)}
+              </span>
+              <div style="font-size:0.72rem; color:var(--text-muted);">${fmtPct(a.lucro_prejuizo_pct)}</div>
+            </td>
+            <td class="num">
+              <span class="badge-pill ${is24hPos ? "badge-pos" : "badge-neg"}">
+                ${is24hPos ? "↑" : "↓"} ${fmtPct(a.variacao_24h_pct)}
+              </span>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  const isTotalPos = fin.lucro_prejuizo_total_brl >= 0;
+  const elCount = document.getElementById("tfoot-assets-count");
+  const elInv = document.getElementById("tfoot-invested-total");
+  const elCur = document.getElementById("tfoot-current-total");
+  const elBrl = document.getElementById("tfoot-profit-brl");
+  const elPct = document.getElementById("tfoot-profit-pct");
+
+  if (elCount) elCount.textContent = `${fin.quantidade_ativos} ${fin.quantidade_ativos === 1 ? "moeda" : "moedas"}`;
+  if (elInv) elInv.textContent = `Investido: ${fmtBRL(fin.total_investido_brl)}`;
+  if (elCur) elCur.textContent = fmtBRL(fin.patrimonio_total_brl);
+  if (elBrl) {
+    elBrl.textContent = `${isTotalPos ? "+" : ""}${fmtBRL(fin.lucro_prejuizo_total_brl)}`;
+    elBrl.style.color = isTotalPos ? "var(--pos-text)" : "var(--neg-text)";
+  }
+  if (elPct) {
+    elPct.innerHTML = `<span class="badge-pill ${isTotalPos ? "badge-pos" : "badge-neg"}">${fmtPct(fin.lucro_prejuizo_total_pct)}</span>`;
+  }
+}
+
+/* ==========================================================================
+   ABA 2: HISTÓRICO DE TRANSAÇÕES (COMPRA E VENDA)
+   ========================================================================== */
+async function carregarHistoricoTransacoes(carteiraId) {
+  const tbody = document.getElementById("tbody-transactions-list");
+  if (!tbody) return;
+
+  try {
+    const transacoes = await apiFetch(`/transacoes/carteira/${carteiraId}`);
+    if (!transacoes.length) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:var(--text-muted);">Nenhuma operação registrada nesta carteira.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = transacoes
+      .map((t) => {
+        const isCompra = t.tipo === "compra";
+        const dataFmt = new Date(t.data_transacao).toLocaleString("pt-BR", {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        return `
+          <tr>
+            <th scope="row">
+              <div class="asset-cell">
+                <span class="asset-dot ${isCompra ? "" : "negative"}"></span>
+                <div>
+                  <div>${t.simbolo} <span style="font-weight:400; color:var(--text-muted);">(${t.moeda_id})</span></div>
+                  <div style="font-size:0.71rem; color:var(--text-light); font-weight:400;">${dataFmt}</div>
+                </div>
+              </div>
+            </th>
+            <td>
+              <span class="badge-pill ${isCompra ? "badge-pos" : "badge-neg"}">
+                ${isCompra ? "COMPRA" : "VENDA"}
+              </span>
+            </td>
+            <td class="num">${fmtQtd(t.quantidade)}</td>
+            <td class="num">${fmtBRL(t.preco_unitario)}</td>
+            <td class="num" style="font-weight:700;">${fmtBRL(t.valor_total)}</td>
+            <td class="num">
+              <button type="button" class="btn btn-danger-ghost" data-del-tx="${t.id}">
+                Excluir
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("[data-del-tx]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const txId = btn.getAttribute("data-del-tx");
+        try {
+          await apiFetch(`/transacoes/${txId}`, { method: "DELETE" });
+          showToast(`Operação #${txId} excluída.`);
+          await recarregarDashboardCompleto();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6">Erro ao carregar operações: ${err.message}</td></tr>`;
+  }
+}
+
+/* ==========================================================================
+   ABA 3: MINHAS CARTEIRAS (REAIS E SIMULADAS)
+   ========================================================================== */
+function renderizarTabelaCarteiras(carteirasResumos) {
+  const tbody = document.getElementById("tbody-wallets-overview");
+  if (!tbody) return;
+
+  if (!carteirasResumos.length) {
+    tbody.innerHTML = `<tr><td colspan="6">Nenhuma carteira encontrada.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = carteirasResumos
+    .map((r) => {
+      const c = r.carteira;
+      const f = r.resumo_financeiro;
+      const isPos = f.lucro_prejuizo_total_brl >= 0;
+      const isAtiva = c.id === state.carteiraId;
+      return `
+        <tr>
+          <th scope="row">
+            <div class="asset-cell">
+              <span class="asset-dot"></span>
+              <span>${c.nome}</span>
+              ${isAtiva ? `<span class="badge-pill badge-pos">EM USO</span>` : ""}
+            </div>
+          </th>
+          <td>
+            <span class="badge-pill ${c.tipo === "simulada" ? "badge-neutral" : "badge-pos"}">
+              ${c.tipo === "simulada" ? "SIMULADA" : "REAL"}
+            </span>
+          </td>
+          <td class="num">${fmtBRL(f.total_investido_brl)}</td>
+          <td class="num" style="font-weight:700;">${fmtBRL(f.patrimonio_total_brl)}</td>
+          <td class="num">
+            <span class="badge-pill ${isPos ? "badge-pos" : "badge-neg"}">
+              ${fmtBRL(f.lucro_prejuizo_total_brl)} (${fmtPct(f.lucro_prejuizo_total_pct)})
+            </span>
+          </td>
+          <td class="num">
+            <button type="button" class="btn btn-outline btn-sm" data-select-wallet="${c.id}">
+              ${isAtiva ? "Carteira Atual" : "Abrir Carteira"}
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  tbody.querySelectorAll("[data-select-wallet]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      state.carteiraId = Number(btn.getAttribute("data-select-wallet"));
+      localStorage.setItem("criptfolio_carteira_id", String(state.carteiraId));
+      await recarregarDashboardCompleto();
+      document.querySelector('.nav-btn[data-view="overview"]')?.click();
+      showToast("Carteira selecionada na Visão Geral.");
+    });
+  });
+}
+
+/* ==========================================================================
+   ABA 4: METAS DE PATRIMÔNIO
+   ========================================================================== */
+function renderizarMetas(metas) {
+  const container = document.getElementById("goals-list-container");
+  if (!container) return;
+
+  if (!metas || metas.length === 0) {
+    container.innerHTML = `<p style="color:var(--text-muted); font-size:0.84rem;">Nenhuma meta cadastrada ainda. Use o formulário ao lado para definir seu objetivo de patrimônio.</p>`;
+    return;
+  }
+
+  container.innerHTML = metas
+    .map((m) => {
+      const pct = Number(m.percentual_progresso || 0);
+      return `
+        <div class="goal-card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div>
+              <h3 style="font-size:0.95rem; font-weight:700; color:var(--text-primary);">${m.titulo}</h3>
+              <span style="font-size:0.73rem; color:var(--text-muted);">Data planejada: ${m.prazo || "Sem prazo fixo"}</span>
+            </div>
+            <button type="button" class="btn btn-danger-ghost" data-del-goal="${m.id}">Excluir</button>
+          </div>
+
+          <div class="goal-progress-bar">
+            <div class="goal-progress-fill" style="width:${Math.min(100, pct)}%;"></div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; font-size:0.79rem; font-weight:600;">
+            <span style="color:var(--emerald-700);">${pct.toFixed(1).replace(".", ",")}% alcançado</span>
+            <span>Objetivo: ${fmtBRL(m.valor_alvo)}</span>
+          </div>
+
+          <div style="font-size:0.75rem; color:var(--text-secondary); display:flex; justify-content:space-between;">
+            <span>Patrimônio atual: <strong>${fmtBRL(m.patrimonio_atual)}</strong></span>
+            <span>${m.concluida ? "🎉 Meta concluída!" : `Faltam ${fmtBRL(m.valor_faltante)}`}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  container.querySelectorAll("[data-del-goal]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-goal");
+      try {
+        await apiFetch(`/metas/${id}`, { method: "DELETE" });
+        showToast("Meta removida.");
+        await recarregarDashboardCompleto();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+/* ==========================================================================
+   ABA 5: SIMULADOR DE APORTES MENSAIS
+   ========================================================================== */
+async function executarSimulacaoAportes(e) {
+  if (e) e.preventDefault();
+  const valorInicial = Number(document.getElementById("sim-inicial")?.value || 0);
+  const aporteMensal = Number(document.getElementById("sim-aporte")?.value || 500);
+  const meses = Number(document.getElementById("sim-meses")?.value || 24);
+  const taxa = Number(document.getElementById("sim-taxa")?.value || 1.5);
+
+  try {
+    const res = await apiFetch("/simulador/aportes", {
+      method: "POST",
+      body: JSON.stringify({
+        valor_inicial: valorInicial,
+        aporte_mensal: aporteMensal,
+        meses,
+        rentabilidade_mensal_pct: taxa,
+      }),
+    });
+
+    const final = res.resultado_final;
+    const elAportado = document.getElementById("sim-res-aportado");
+    const elFinal = document.getElementById("sim-res-final");
+    const elJuros = document.getElementById("sim-res-juros");
+
+    if (elAportado) elAportado.textContent = fmtBRL(final.total_aportado_brl);
+    if (elFinal) elFinal.textContent = fmtBRL(final.montante_final_brl);
+    if (elJuros) {
+      elJuros.textContent = `+${fmtBRL(final.total_juros_rendimento_brl)} (${fmtPct(final.ganho_percentual_sobre_aportes)})`;
+    }
+
+    const canvas = document.getElementById("chartSimulatorProjection");
+    if (!canvas || typeof Chart === "undefined") return;
+
+    const serie = res.grafico_evolucao || [];
+    const labels = serie.map((p) => `Mês ${p.mes}`);
+    const patEst = serie.map((p) => p.patrimonio_estimado_brl);
+    const totAp = serie.map((p) => p.total_aportado_brl);
+
+    if (state.charts.simulator) {
+      state.charts.simulator.destroy();
+    }
+
+    state.charts.simulator = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Patrimônio com Juros Compostos (R$)",
+            data: patEst,
+            borderColor: "#047857",
+            backgroundColor: "rgba(16, 185, 129, 0.22)",
+            fill: true,
+            borderWidth: 2.5,
+            tension: 0.25,
+          },
+          {
+            label: "Total Investido do Bolso (R$)",
+            data: totAp,
+            borderColor: "#64748b",
+            borderDash: [5, 5],
+            fill: false,
+            borderWidth: 2,
+            tension: 0.1,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: "top" },
+          tooltip: {
+            callbacks: {
+              label: (c) => `${c.dataset.label}: ${fmtBRL(c.parsed.y)}`,
+            },
+          },
+        },
+        scales: {
+          y: {
+            ticks: { callback: (v) => fmtCompactBRL(v) },
+          },
+        },
+      },
+    });
+  } catch (err) {
+    showToast(`Erro na simulação: ${err.message}`, true);
+  }
+}
+
+/* ==========================================================================
+   ABA 6: ALERTAS NO WHATSAPP
+   ========================================================================== */
+function renderizarMoedasAcompanhadas(lista) {
+  const tbody = document.getElementById("tbody-watched-coins");
+  if (!tbody) return;
+
+  if (!lista || !lista.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--text-muted);">Nenhuma moeda acompanhada no momento.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = lista
+    .map((m) => {
+      const pos24 = m.variacao_24h_pct >= 0;
+      const pos7d = m.variacao_7d_pct >= 0;
+      return `
+        <tr>
+          <th scope="row">
+            <div class="asset-cell">
+              <span class="asset-dot ${pos7d ? "" : "negative"}"></span>
+              <span>${m.nome}</span>
+              <span class="asset-symbol-tag">${m.simbolo}</span>
+            </div>
+          </th>
+          <td class="num" style="font-weight:700;">${fmtBRL(m.preco_atual_brl)}</td>
+          <td class="num">
+            <span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_24h_pct)}</span>
+          </td>
+          <td class="num">
+            <span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_7d_pct)}</span>
+          </td>
+          <td class="num">
+            <button type="button" class="btn btn-danger-ghost" data-del-watch="${m.id}">Remover</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  tbody.querySelectorAll("[data-del-watch]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-watch");
+      try {
+        await apiFetch(`/alertas/moedas/${id}`, { method: "DELETE" });
+        showToast("Moeda removida do monitoramento.");
+        await recarregarDashboardCompleto();
+        await carregarRadarEAlertas();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+async function carregarRadarEAlertas() {
+  const previewEl = document.getElementById("whatsapp-report-preview");
+  try {
+    const rel = await apiFetch(`/alertas/relatorio-semanal/${state.usuarioId}`);
+    if (previewEl) {
+      previewEl.textContent = rel.mensagem_formatada || "Relatório gerado.";
+    }
+  } catch (err) {
+    if (previewEl) {
+      previewEl.textContent = `Não foi possível carregar a prévia: ${err.message}`;
+    }
+  }
+}
+
+/* ==========================================================================
+   ABA 7: MERCADO E COTAÇÕES EM TEMPO REAL
+   ========================================================================== */
+async function carregarCotacoesMercado() {
+  const tbody = document.getElementById("tbody-market-quotes");
+  if (!tbody) return;
+
+  try {
+    const ids = state.catalogoMoedas.map((m) => m.moeda_id).join(",");
+    const res = await apiFetch(`/precos?moedas=${encodeURIComponent(ids || "bitcoin,ethereum,solana")}`);
+    const precos = res.precos || [];
+
+    tbody.innerHTML = precos
+      .map((p) => {
+        const pos24 = p.variacao_24h_pct >= 0;
+        const pos7d = p.variacao_7d_pct >= 0;
+        return `
+          <tr>
+            <th scope="row">
+              <div class="asset-cell">
+                <span class="asset-dot ${pos24 ? "" : "negative"}"></span>
+                <span>${p.nome}</span>
+              </div>
+            </th>
+            <td><span class="asset-symbol-tag">${p.simbolo}</span></td>
+            <td class="num" style="font-weight:700;">${fmtBRL(p.preco_atual_brl)}</td>
+            <td class="num">
+              <span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_24h_pct)}</span>
+            </td>
+            <td class="num">
+              <span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_7d_pct)}</span>
+            </td>
+            <td class="num">
+              <button type="button" class="btn btn-outline btn-sm" data-buy-coin="${p.moeda_id}" data-buy-price="${p.preco_atual_brl}">
+                Comprar ${p.simbolo}
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("[data-buy-coin]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const moedaId = btn.getAttribute("data-buy-coin");
+        const preco = Number(btn.getAttribute("data-buy-price") || 0);
+        const modalSel = document.getElementById("modal-tx-moeda");
+        const modalPreco = document.getElementById("modal-tx-preco");
+        if (modalSel) modalSel.value = moedaId;
+        if (modalPreco && preco > 0) modalPreco.value = preco.toFixed(2);
+        document.getElementById("modal-quick-tx")?.showModal();
+      });
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6">Erro ao consultar cotações: ${err.message}</td></tr>`;
+  }
+}
+
+/* ==========================================================================
+   EVENTOS DOS FORMULÁRIOS DO PAINEL
+   ========================================================================== */
+function setupEventHandlers() {
+  // Troca de moeda nos selects
+  const txSelect = document.getElementById("tx-moeda-select");
+  txSelect?.addEventListener("change", () => {
+    const opt = txSelect.options[txSelect.selectedIndex];
+    const sym = opt?.dataset.symbol || "BTC";
+    const symInput = document.getElementById("tx-simbolo");
+    if (symInput) symInput.value = sym;
+    atualizarHintPrecoInline();
+  });
+
+  document.getElementById("modal-tx-moeda")?.addEventListener("change", atualizarPrecoSugeridoModal);
+
+  // Troca de carteira no topo
+  const walletSelector = document.getElementById("wallet-selector");
+  walletSelector?.addEventListener("change", async () => {
+    state.carteiraId = Number(walletSelector.value);
+    localStorage.setItem("criptfolio_carteira_id", String(state.carteiraId));
+    await recarregarDashboardCompleto();
+  });
+
+  // Botão "Preencher Cotação Atual"
+  document.getElementById("btn-fill-live-price")?.addEventListener("click", async () => {
+    await atualizarHintPrecoInline();
+    const hint = document.getElementById("tx-live-price-hint");
+    const precoInput = document.getElementById("tx-preco");
+    if (hint?.dataset.livePrice && precoInput) {
+      precoInput.value = Number(hint.dataset.livePrice).toFixed(2);
+    }
+  });
+
+  // Form Inline: Registrar Compra ou Venda
+  document.getElementById("form-inline-transaction")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const moedaId = document.getElementById("tx-moeda-select").value;
+    const simbolo = document.getElementById("tx-simbolo").value;
+    const tipo = document.getElementById("tx-tipo").value;
+    const quantidade = Number(document.getElementById("tx-quantidade").value);
+    const preco = Number(document.getElementById("tx-preco").value);
+    const taxa = Number(document.getElementById("tx-taxa").value || 0);
+
+    try {
+      await apiFetch("/transacoes", {
+        method: "POST",
+        body: JSON.stringify({
+          carteira_id: state.carteiraId,
+          moeda_id: moedaId,
+          simbolo,
+          tipo,
+          quantidade,
+          preco_unitario: preco,
+          taxa,
+        }),
+      });
+      showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) salva com sucesso!`);
+      document.getElementById("tx-quantidade").value = "";
+      await recarregarDashboardCompleto();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Form Modal: Registrar Ordem Rápida
+  document.getElementById("form-modal-transaction")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const sel = document.getElementById("modal-tx-moeda");
+    const moedaId = sel.value;
+    const simbolo = sel.options[sel.selectedIndex]?.dataset.symbol || moedaId.slice(0, 3).toUpperCase();
+    const tipo = document.getElementById("modal-tx-tipo").value;
+    const quantidade = Number(document.getElementById("modal-tx-quantidade").value);
+    const preco = Number(document.getElementById("modal-tx-preco").value);
+    const taxa = Number(document.getElementById("modal-tx-taxa").value || 0);
+
+    try {
+      await apiFetch("/transacoes", {
+        method: "POST",
+        body: JSON.stringify({
+          carteira_id: state.carteiraId,
+          moeda_id: moedaId,
+          simbolo,
+          tipo,
+          quantidade,
+          preco_unitario: preco,
+          taxa,
+        }),
+      });
+      document.getElementById("modal-quick-tx")?.close();
+      document.getElementById("modal-tx-quantidade").value = "";
+      showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) registrada!`);
+      await recarregarDashboardCompleto();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Botão Registrar Valor de Hoje no Histórico
+  document.getElementById("btn-snapshot-today")?.addEventListener("click", async () => {
+    try {
+      await apiFetch(`/evolucao/carteira/${state.carteiraId}/registrar`, { method: "POST" });
+      showToast("Patrimônio de hoje salvo no histórico!");
+      await carregarGraficoEvolucao(state.carteiraId);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Form Criar Meta
+  document.getElementById("form-create-goal")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const titulo = document.getElementById("goal-titulo").value;
+    const valorAlvo = Number(document.getElementById("goal-valor").value);
+    const prazo = document.getElementById("goal-prazo").value || null;
+
+    try {
+      await apiFetch("/metas", {
+        method: "POST",
+        body: JSON.stringify({
+          usuario_id: state.usuarioId,
+          titulo,
+          valor_alvo: valorAlvo,
+          prazo,
+        }),
+      });
+      showToast("Nova meta de patrimônio salva!");
+      e.target.reset();
+      await recarregarDashboardCompleto();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Form Criar Carteira
+  document.getElementById("form-create-wallet")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nome = document.getElementById("wallet-nome").value;
+    const tipo = document.getElementById("wallet-tipo").value;
+    const saldoInicial = Number(document.getElementById("wallet-saldo").value || 0);
+
+    try {
+      const nova = await apiFetch("/carteiras", {
+        method: "POST",
+        body: JSON.stringify({
+          usuario_id: state.usuarioId,
+          nome,
+          tipo,
+          saldo_inicial: saldoInicial,
+        }),
+      });
+      state.carteiraId = nova.id;
+      localStorage.setItem("criptfolio_carteira_id", String(nova.id));
+      showToast(`Carteira "${nova.nome}" criada e selecionada!`);
+      e.target.reset();
+      await recarregarDashboardCompleto();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Form Simulador
+  document.getElementById("form-simulator")?.addEventListener("submit", executarSimulacaoAportes);
+
+  // Form Atualizar WhatsApp
+  document.getElementById("form-update-phone")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const telefone = document.getElementById("alert-phone").value;
+    try {
+      await apiFetch(`/alertas/usuario/${state.usuarioId}/telefone`, {
+        method: "PUT",
+        body: JSON.stringify({ telefone_whatsapp: telefone }),
+      });
+      showToast("Número de WhatsApp salvo!");
+      await carregarRadarEAlertas();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Form Adicionar Moeda ao Monitoramento
+  document.getElementById("form-add-watched-coin")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const sel = document.getElementById("watch-coin-select");
+    const moedaId = sel.value;
+    const simbolo = sel.options[sel.selectedIndex]?.dataset.symbol || moedaId.slice(0, 3).toUpperCase();
+    try {
+      await apiFetch("/alertas/moedas", {
+        method: "POST",
+        body: JSON.stringify({
+          usuario_id: state.usuarioId,
+          moeda_id: moedaId,
+          simbolo,
+          notificar_whatsapp: true,
+        }),
+      });
+      showToast(`${simbolo} adicionada ao monitoramento semanal!`);
+      await recarregarDashboardCompleto();
+      await carregarRadarEAlertas();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Botões de Disparo WhatsApp
+  document.getElementById("btn-test-whatsapp")?.addEventListener("click", async () => {
+    try {
+      const res = await apiFetch(`/alertas/enviar-teste/${state.usuarioId}`, { method: "POST" });
+      showToast(`Mensagem de teste enviada (${res.envio?.modo_envio || "simulado"})!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById("btn-send-weekly-report")?.addEventListener("click", async () => {
+    try {
+      const res = await apiFetch(`/alertas/disparar-relatorio/${state.usuarioId}`, { method: "POST" });
+      showToast(`Resumo semanal enviado (${res.envio?.modo_envio || "simulado"})!`);
+      await carregarRadarEAlertas();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Botão Atualizar Preços na aba Mercado
+  document.getElementById("btn-refresh-quotes")?.addEventListener("click", async () => {
+    await carregarCotacoesMercado();
+    await recarregarDashboardCompleto();
+    showToast("Preços atualizados com sucesso!");
+  });
+}
+
+/* ==========================================================================
+   INICIALIZAÇÃO
+   ========================================================================== */
+document.addEventListener("DOMContentLoaded", async () => {
+  setupAuthScreen();
+  setupNavigation();
+  setupDialogs();
+  setupEventHandlers();
+
+  if (state.autenticado && state.usuarioId > 0) {
+    alternarTelaAutenticacao(true);
+    await carregarCatalogoMoedas();
+    await recarregarDashboardCompleto(false);
+  } else {
+    alternarTelaAutenticacao(false);
+    await carregarContasAcessoRapido();
+  }
+});
