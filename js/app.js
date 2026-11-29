@@ -1,9 +1,10 @@
 /**
  * ============================================================================
  * CRIPTFOLIO — GESTÃO INTELIGENTE DE CRIPTOATIVOS (FRONT-END JS)
- * - Fluxo de Entrada: Login, Cadastro com Definições Iniciais e Acesso Rápido
- * - Visão Geral Despoluída: 4 Indicadores, Gráfico de Evolução, Rosca de
- *   Distribuição por Moeda e Tabela de Ativos
+ * - Autenticação com JWT (Authorization: Bearer) e senha obrigatória
+ * - Suporte a preços com até 10 casas decimais, lucro realizado e contingência CoinGecko
+ * - Transações com data/hora retroativa opcional
+ * - Metas integradas ao Simulador (3 cenários + Backtest DCA histórico real)
  * - 100% em Português (pt-BR)
  * ============================================================================
  */
@@ -16,7 +17,8 @@ const API_BASE = (() => {
 })();
 
 const state = {
-  autenticado: sessionStorage.getItem("criptfolio_autenticado") === "true",
+  token: localStorage.getItem("criptfolio_jwt_token") || "",
+  autenticado: Boolean(localStorage.getItem("criptfolio_jwt_token")),
   usuarioId: Number(localStorage.getItem("criptfolio_usuario_id")) || 0,
   carteiraId: Number(localStorage.getItem("criptfolio_carteira_id")) || 0,
   preferenciaCarteiraLogin: "ultima",
@@ -35,15 +37,35 @@ const state = {
 };
 
 /* ==========================================================================
-   FORMATADORES (Reais BRL, Percentual, Quantidade)
+   FORMATADORES (Reais BRL, Preços de Moedas Baratas, Percentual, Quantidade)
    ========================================================================== */
-const fmtBRL = (val) =>
-  new Intl.NumberFormat("pt-BR", {
+const fmtBRL = (val) => {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) {
+    return "Preço indisponível";
+  }
+  return new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "BRL",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number(val || 0));
+  }).format(Number(val));
+};
+
+const fmtPrecoUnitarioBRL = (val) => {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) {
+    return "Preço indisponível";
+  }
+  const num = Number(val);
+  if (Math.abs(num) > 0 && Math.abs(num) < 1) {
+    return new Intl.NumberFormat("pt-BR", {
+      style: "currency",
+      currency: "BRL",
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 10,
+    }).format(num);
+  }
+  return fmtBRL(num);
+};
 
 const fmtCompactBRL = (val) => {
   const num = Number(val || 0);
@@ -57,7 +79,10 @@ const fmtCompactBRL = (val) => {
 };
 
 const fmtPct = (val, showSign = true) => {
-  const num = Number(val || 0);
+  if (val === null || val === undefined || Number.isNaN(Number(val))) {
+    return "—";
+  }
+  const num = Number(val);
   const sign = showSign && num > 0 ? "+" : "";
   return `${sign}${num.toFixed(2).replace(".", ",")}%`;
 };
@@ -77,21 +102,41 @@ function showToast(message, isError = false) {
   container.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 4000);
+  }, 4500);
+}
+
+function limparSessaoLocal() {
+  state.token = "";
+  state.autenticado = false;
+  state.usuarioId = 0;
+  localStorage.removeItem("criptfolio_jwt_token");
+  localStorage.removeItem("criptfolio_usuario_id");
+  sessionStorage.removeItem("criptfolio_autenticado");
 }
 
 /* ==========================================================================
-   COMUNICAÇÃO COM A API FASTAPI
+   COMUNICAÇÃO COM A API FASTAPI (COM CABEÇALHO AUTHORIZATION BEARER JWT)
    ========================================================================== */
 async function apiFetch(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  if (state.token) {
+    headers["Authorization"] = `Bearer ${state.token}`;
+  }
   const config = {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers,
   };
   const response = await fetch(url, config);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 && !endpoint.includes("/usuarios/login")) {
+      limparSessaoLocal();
+      alternarTelaAutenticacao(false);
+    }
     const msg = data.detail || `Erro HTTP ${response.status}`;
     throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
   }
@@ -99,7 +144,7 @@ async function apiFetch(endpoint, options = {}) {
 }
 
 /* ==========================================================================
-   TELA DE ENTRADA (LOGIN, CADASTRO E DEFINIÇÕES INICIAIS)
+   TELA DE ENTRADA (LOGIN E CADASTRO COM JWT)
    ========================================================================== */
 function alternarTelaAutenticacao(mostrarPainel) {
   const authScreen = document.getElementById("auth-screen");
@@ -134,7 +179,6 @@ function setupAuthScreen() {
   tabLogin?.addEventListener("click", () => ativarAbaAuth("login"));
   tabRegister?.addEventListener("click", () => ativarAbaAuth("register"));
 
-  // Botões "Mostrar / Ocultar" senha (modern-web-guidance: autofill-sign-in-form)
   document.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const targetId = btn.getAttribute("data-toggle-pass");
@@ -146,25 +190,25 @@ function setupAuthScreen() {
     });
   });
 
-  // Submissão de Login
+  // Submissão de Login (e-mail + senha obrigatória)
   document.getElementById("form-auth-login")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = document.getElementById("login-email").value.trim();
     const senha = document.getElementById("login-password").value;
 
     try {
-      const usuario = await apiFetch("/usuarios/login", {
+      const authData = await apiFetch("/usuarios/login", {
         method: "POST",
         body: JSON.stringify({ email, senha }),
       });
 
-      await concluirEntradaUsuario(usuario, `Bem-vindo, ${usuario.nome}!`);
+      await concluirEntradaUsuario(authData, `Bem-vindo, ${authData.usuario.nome}!`);
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  // Submissão de Cadastro Simples (Nome, E-mail, WhatsApp, Senha)
+  // Submissão de Cadastro
   document.getElementById("form-auth-register")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const nome = document.getElementById("reg-name").value.trim();
@@ -173,7 +217,7 @@ function setupAuthScreen() {
     const senha = document.getElementById("reg-password").value;
 
     try {
-      const novoUsuario = await apiFetch("/usuarios", {
+      const authData = await apiFetch("/usuarios", {
         method: "POST",
         body: JSON.stringify({
           nome,
@@ -185,8 +229,8 @@ function setupAuthScreen() {
 
       state.carteiraId = 0;
       await concluirEntradaUsuario(
-        novoUsuario,
-        `Conta criada com sucesso! Bem-vindo, ${novoUsuario.nome}.`
+        authData,
+        `Conta criada com sucesso! Bem-vindo, ${authData.usuario.nome}.`
       );
     } catch (err) {
       showToast(err.message, true);
@@ -194,57 +238,21 @@ function setupAuthScreen() {
   });
 
   // Botão Sair na Barra Lateral
-  document.getElementById("btn-logout")?.addEventListener("click", async () => {
-    state.autenticado = false;
-    sessionStorage.removeItem("criptfolio_autenticado");
+  document.getElementById("btn-logout")?.addEventListener("click", () => {
+    limparSessaoLocal();
     alternarTelaAutenticacao(false);
-    await carregarContasAcessoRapido();
     showToast("Você saiu da conta.");
   });
 }
 
-async function carregarContasAcessoRapido() {
-  const container = document.getElementById("quick-users-list");
-  if (!container) return;
+async function concluirEntradaUsuario(authData, mensagemBoasVindas) {
+  const usuario = authData.usuario || authData;
+  const token = authData.access_token || state.token;
 
-  try {
-    const usuarios = await apiFetch("/usuarios");
-    state.usuarios = usuarios;
-
-    if (!usuarios.length) {
-      container.innerHTML = `<span class="field-hint">Nenhuma conta cadastrada ainda. Clique na aba "Criar Conta e Definir Perfil".</span>`;
-      return;
-    }
-
-    container.innerHTML = usuarios
-      .map(
-        (u) => `
-          <button type="button" class="quick-user-chip" data-quick-uid="${u.id}">
-            Entrar como ${u.nome}
-          </button>
-        `
-      )
-      .join("");
-
-    container.querySelectorAll("[data-quick-uid]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const uid = Number(btn.getAttribute("data-quick-uid"));
-        const u = state.usuarios.find((item) => item.id === uid);
-        if (!u) return;
-
-        const prefEl = document.getElementById("login-wallet-pref");
-        state.preferenciaCarteiraLogin = prefEl ? prefEl.value : "ultima";
-        await concluirEntradaUsuario(u, `Sessão iniciada como ${u.nome}`);
-      });
-    });
-  } catch {
-    container.innerHTML = `<span class="field-hint">Servidor FastAPI offline em ${API_BASE}. Inicie o servidor para carregar suas contas.</span>`;
-  }
-}
-
-async function concluirEntradaUsuario(usuario, mensagemBoasVindas) {
+  state.token = token;
   state.usuarioId = usuario.id;
   state.autenticado = true;
+  localStorage.setItem("criptfolio_jwt_token", token);
   localStorage.setItem("criptfolio_usuario_id", String(usuario.id));
   sessionStorage.setItem("criptfolio_autenticado", "true");
 
@@ -357,6 +365,8 @@ async function carregarCatalogoMoedas() {
       { moeda_id: "binancecoin", simbolo: "BNB", nome: "BNB" },
       { moeda_id: "ripple", simbolo: "XRP", nome: "XRP" },
       { moeda_id: "cardano", simbolo: "ADA", nome: "Cardano" },
+      { moeda_id: "shiba-inu", simbolo: "SHIB", nome: "Shiba Inu" },
+      { moeda_id: "pepe", simbolo: "PEPE", nome: "Pepe" },
     ];
   }
 
@@ -364,6 +374,7 @@ async function carregarCatalogoMoedas() {
     document.getElementById("tx-moeda-select"),
     document.getElementById("modal-tx-moeda"),
     document.getElementById("watch-coin-select"),
+    document.getElementById("dca-moeda"),
   ];
 
   selects.forEach((sel) => {
@@ -386,11 +397,17 @@ async function atualizarHintPrecoInline() {
   const moedaId = txSelect.value || "bitcoin";
   try {
     const dados = await apiFetch(`/precos/${moedaId}`);
-    hint.textContent = `Cotação atual (${dados.simbolo}): ${fmtBRL(dados.preco_atual_brl)} (24h: ${fmtPct(dados.variacao_24h_pct)})`;
+    if (dados.preco_indisponivel || dados.preco_atual_brl === null) {
+      hint.textContent = `Cotação (${dados.simbolo}): Preço indisponível na CoinGecko no momento.`;
+      delete hint.dataset.livePrice;
+      return;
+    }
+    const tagCont = dados.contingencia ? " [Dado de contingência]" : "";
+    hint.textContent = `Cotação atual (${dados.simbolo}): ${fmtPrecoUnitarioBRL(dados.preco_atual_brl)} (24h: ${fmtPct(dados.variacao_24h_pct)})${tagCont}`;
     hint.dataset.livePrice = dados.preco_atual_brl;
     const precoInput = document.getElementById("tx-preco");
     if (precoInput && !precoInput.value) {
-      precoInput.value = Number(dados.preco_atual_brl).toFixed(2);
+      precoInput.value = Number(dados.preco_atual_brl);
     }
   } catch {
     hint.textContent = "Cotação em tempo real indisponível no momento.";
@@ -403,7 +420,9 @@ async function atualizarPrecoSugeridoModal() {
   if (!sel || !inputPreco) return;
   try {
     const dados = await apiFetch(`/precos/${sel.value || "bitcoin"}`);
-    inputPreco.value = Number(dados.preco_atual_brl).toFixed(2);
+    if (!dados.preco_indisponivel && dados.preco_atual_brl !== null) {
+      inputPreco.value = Number(dados.preco_atual_brl);
+    }
   } catch {
     // Mantém o valor digitado
   }
@@ -431,7 +450,7 @@ function atualizarCardUsuarioSidebar(usuario) {
 }
 
 async function recarregarDashboardCompleto(aplicarPreferenciaLogin = false) {
-  if (!state.usuarioId) return;
+  if (!state.usuarioId || !state.token) return;
 
   try {
     const [dashUsuario, metas, alertasData] = await Promise.all([
@@ -451,25 +470,11 @@ async function recarregarDashboardCompleto(aplicarPreferenciaLogin = false) {
     const carteirasResumos = dashUsuario.carteiras || [];
     state.carteiras = carteirasResumos.map((c) => c.carteira);
 
-    // Se acabou de fazer login, respeita o Modo de Carteira escolhido na entrada
     if (aplicarPreferenciaLogin && carteirasResumos.length > 0) {
       if (state.preferenciaCarteiraLogin === "simulada") {
         const sim = carteirasResumos.find((c) => c.carteira.tipo === "simulada");
         if (sim) {
           state.carteiraId = sim.carteira.id;
-        } else {
-          // Se o usuário escolheu entrar em Modo Simulado e ainda não tinha uma, cria automaticamente
-          const novaSim = await apiFetch("/carteiras", {
-            method: "POST",
-            body: JSON.stringify({
-              usuario_id: state.usuarioId,
-              nome: "Carteira Simulada",
-              tipo: "simulada",
-              saldo_inicial: 10000,
-            }),
-          });
-          state.carteiraId = novaSim.id;
-          return recarregarDashboardCompleto(false);
         }
       } else if (state.preferenciaCarteiraLogin === "principal") {
         const real = carteirasResumos.find((c) => c.carteira.tipo === "real");
@@ -485,7 +490,6 @@ async function recarregarDashboardCompleto(aplicarPreferenciaLogin = false) {
     localStorage.setItem("criptfolio_carteira_id", String(state.carteiraId));
     state.resumoCarteira = resumoAtivo || null;
 
-    // Atualiza seletor de carteiras no topo
     const walletSelector = document.getElementById("wallet-selector");
     if (walletSelector) {
       walletSelector.innerHTML = carteirasResumos
@@ -497,7 +501,6 @@ async function recarregarDashboardCompleto(aplicarPreferenciaLogin = false) {
         .join("");
     }
 
-    // Atualiza horário
     const now = new Date();
     const timeStr = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     const refreshEl = document.getElementById("last-refresh-time");
@@ -545,7 +548,7 @@ function renderizarVisaoGeral(resumo, metas) {
   if (kpiCaixa) {
     kpiCaixa.textContent =
       cart.tipo === "simulada"
-        ? `Caixa livre: ${fmtBRL(cart.saldo_caixa_disponivel_brl)}`
+        ? `Cripto: ${fmtBRL(fin.patrimonio_cripto_brl)} · Caixa: ${fmtBRL(cart.saldo_caixa_disponivel_brl)}`
         : `Em cripto: ${fmtBRL(fin.patrimonio_cripto_brl)}`;
   }
 
@@ -557,7 +560,7 @@ function renderizarVisaoGeral(resumo, metas) {
     kpiOrdens.textContent = `${fin.total_transacoes} ${fin.total_transacoes === 1 ? "operação" : "operações"}`;
   }
 
-  // 3. Lucro / Prejuízo
+  // 3. Lucro / Prejuízo (Não Realizado + Realizado)
   const kpiRent = document.getElementById("kpi-rentabilidade");
   const kpiLucroPill = document.getElementById("kpi-lucro-brl-pill");
   if (kpiRent) {
@@ -566,7 +569,11 @@ function renderizarVisaoGeral(resumo, metas) {
   }
   if (kpiLucroPill) {
     kpiLucroPill.className = `badge-pill ${isPos ? "badge-pos" : "badge-neg"}`;
-    kpiLucroPill.textContent = `${isPos ? "+" : ""}${fmtBRL(fin.lucro_prejuizo_total_brl)}`;
+    const realizadoTxt =
+      fin.lucro_realizado_brl && Math.abs(fin.lucro_realizado_brl) > 0.001
+        ? ` (Realizado: ${fmtBRL(fin.lucro_realizado_brl)})`
+        : "";
+    kpiLucroPill.textContent = `${isPos ? "+" : ""}${fmtBRL(fin.lucro_prejuizo_total_brl)}${realizadoTxt}`;
   }
 
   // 4. Composição e Meta
@@ -586,14 +593,18 @@ function renderizarVisaoGeral(resumo, metas) {
     }
   }
   if (kpiLider) {
-    kpiLider.textContent =
-      ativos.length > 0
-        ? `Maior: ${ativos[0].simbolo} (${ativos[0].percentual_carteira.toFixed(0)}%)`
-        : "Carteira vazia";
+    if (fin.possui_preco_indisponivel || fin.possui_dados_contingencia) {
+      kpiLider.textContent = "⚠️ Há cotações em contingência/indisponíveis";
+    } else {
+      kpiLider.textContent =
+        ativos.length > 0
+          ? `Maior: ${ativos[0].simbolo} (${ativos[0].percentual_carteira.toFixed(0)}%)`
+          : "Carteira vazia";
+    }
   }
 
   renderizarGraficoDistribuicaoRosca(ativos);
-  renderizarTabelaAtivosVisaoGeral(ativos, fin);
+  renderizarTabelaAtivosVisaoGeral(ativos, fin, resumo.posicoes_encerradas || []);
 }
 
 /* ==========================================================================
@@ -605,10 +616,13 @@ function renderizarGraficoDistribuicaoRosca(ativos) {
   if (!canvas || typeof Chart === "undefined") return;
 
   const palette = ["#047857", "#10b981", "#34d399", "#0ea5e9", "#6366f1", "#f59e0b"];
+  const ativosComValor = (ativos || []).filter(
+    (a) => !a.preco_indisponivel && a.valor_atual_brl !== null
+  );
 
-  if (!ativos || ativos.length === 0) {
+  if (ativosComValor.length === 0) {
     if (legendContainer) {
-      legendContainer.innerHTML = `<p style="font-size:0.82rem; color:var(--text-muted);">Você ainda não possui moedas nesta carteira. Clique em <strong>+ Registrar Ordem</strong> para adicionar seu primeiro ativo.</p>`;
+      legendContainer.innerHTML = `<p style="font-size:0.82rem; color:var(--text-muted);">Você ainda não possui moedas com cotação ativa nesta carteira. Clique em <strong>+ Registrar Ordem</strong> para adicionar seu primeiro ativo.</p>`;
     }
     if (state.charts.allocation) {
       state.charts.allocation.destroy();
@@ -635,12 +649,12 @@ function renderizarGraficoDistribuicaoRosca(ativos) {
     return;
   }
 
-  const labels = ativos.map((a) => `${a.nome} (${a.simbolo})`);
-  const valores = ativos.map((a) => a.valor_atual_brl);
-  const colors = ativos.map((_, idx) => palette[idx % palette.length]);
+  const labels = ativosComValor.map((a) => `${a.nome} (${a.simbolo})`);
+  const valores = ativosComValor.map((a) => a.valor_atual_brl);
+  const colors = ativosComValor.map((_, idx) => palette[idx % palette.length]);
 
   if (legendContainer) {
-    legendContainer.innerHTML = ativos
+    legendContainer.innerHTML = ativosComValor
       .slice(0, 5)
       .map((a, idx) => {
         const cor = palette[idx % palette.length];
@@ -710,7 +724,6 @@ async function carregarGraficoEvolucao(carteiraId) {
       const basePat = unico.valor_patrimonio_brl;
       pontos = [
         { data: "Início", valor_patrimonio_brl: baseInv, total_investido_brl: baseInv },
-        { data: "Semana Passada", valor_patrimonio_brl: (baseInv + basePat) / 2, total_investido_brl: baseInv },
         { data: "Hoje", valor_patrimonio_brl: basePat, total_investido_brl: baseInv },
       ];
     }
@@ -734,7 +747,7 @@ async function carregarGraficoEvolucao(carteiraId) {
         labels,
         datasets: [
           {
-            label: "Patrimônio Atualizado (R$)",
+            label: "Patrimônio em Cripto (R$)",
             data: seriePatrimonio,
             borderColor: "#059669",
             backgroundColor: gradient,
@@ -799,11 +812,11 @@ async function carregarGraficoEvolucao(carteiraId) {
 /* ==========================================================================
    TABELA DE ATIVOS DA CARTEIRA (VISÃO GERAL)
    ========================================================================== */
-function renderizarTabelaAtivosVisaoGeral(ativos, fin) {
+function renderizarTabelaAtivosVisaoGeral(ativos, fin, posicoesEncerradas = []) {
   const tbody = document.getElementById("tbody-overview-assets");
   if (!tbody) return;
 
-  if (!ativos || ativos.length === 0) {
+  if ((!ativos || ativos.length === 0) && (!posicoesEncerradas || posicoesEncerradas.length === 0)) {
     tbody.innerHTML = `
       <tr>
         <td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">
@@ -812,38 +825,88 @@ function renderizarTabelaAtivosVisaoGeral(ativos, fin) {
       </tr>
     `;
   } else {
-    tbody.innerHTML = ativos
-      .map((a) => {
-        const isLucro = a.lucro_prejuizo_brl >= 0;
-        const is24hPos = a.variacao_24h_pct >= 0;
+    const linhasAtivas = (ativos || []).map((a) => {
+      const indisp = Boolean(a.preco_indisponivel) || a.preco_atual_brl === null;
+      const isLucro = (a.lucro_prejuizo_brl || 0) >= 0;
+      const is24hPos = (a.variacao_24h_pct || 0) >= 0;
+      const badgeContingencia = indisp
+        ? `<span class="badge-pill badge-neg" title="${a.aviso_preco || "Cotação indisponível"}">Preço indisponível</span>`
+        : a.contingencia
+        ? `<span class="badge-pill badge-neutral" title="${a.aviso_preco || "Cache de contingência"}">Contingência</span>`
+        : "";
+      const infoRealizado =
+        a.lucro_realizado_brl && Math.abs(a.lucro_realizado_brl) > 0.001
+          ? `<div style="font-size:0.7rem; color:var(--text-muted);">Realizado: ${fmtBRL(a.lucro_realizado_brl)}</div>`
+          : "";
+
+      return `
+        <tr>
+          <th scope="row">
+            <div class="asset-cell">
+              <span class="asset-dot ${isLucro ? "" : "negative"}"></span>
+              <span>${a.nome}</span>
+              <span class="asset-symbol-tag">${a.simbolo}</span>
+              ${badgeContingencia}
+            </div>
+          </th>
+          <td class="num">${fmtQtd(a.quantidade)}</td>
+          <td class="num">${fmtPrecoUnitarioBRL(a.preco_medio_brl)}</td>
+          <td class="num">${indisp ? `<span style="color:var(--neg-text); font-weight:600;">Preço indisponível</span>` : fmtPrecoUnitarioBRL(a.preco_atual_brl)}</td>
+          <td class="num" style="font-weight:700; color:var(--text-primary);">${indisp ? "—" : fmtBRL(a.valor_atual_brl)}</td>
+          <td class="num">
+            ${
+              indisp && (!a.lucro_realizado_brl || Math.abs(a.lucro_realizado_brl) < 0.001)
+                ? `<span style="color:var(--text-muted);">Indisponível</span>`
+                : `<span style="font-weight:700; color:${isLucro ? "var(--pos-text)" : "var(--neg-text)"};">
+                    ${isLucro ? "+" : ""}${fmtBRL(a.lucro_prejuizo_brl)}
+                  </span>
+                  <div style="font-size:0.72rem; color:var(--text-muted);">${fmtPct(a.lucro_prejuizo_pct)}</div>`
+            }
+            ${infoRealizado}
+          </td>
+          <td class="num">
+            ${
+              a.variacao_24h_pct === null || a.variacao_24h_pct === undefined
+                ? `<span class="badge-pill badge-neutral">—</span>`
+                : `<span class="badge-pill ${is24hPos ? "badge-pos" : "badge-neg"}">
+                    ${is24hPos ? "↑" : "↓"} ${fmtPct(a.variacao_24h_pct)}
+                  </span>`
+            }
+          </td>
+        </tr>
+      `;
+    });
+
+    const linhasEncerradas = (posicoesEncerradas || [])
+      .filter((p) => Math.abs(p.lucro_realizado_brl || 0) > 0.001)
+      .map((p) => {
+        const isPos = p.lucro_realizado_brl >= 0;
         return `
-          <tr>
+          <tr style="opacity:0.85;">
             <th scope="row">
               <div class="asset-cell">
-                <span class="asset-dot ${isLucro ? "" : "negative"}"></span>
-                <span>${a.nome}</span>
-                <span class="asset-symbol-tag">${a.simbolo}</span>
+                <span class="asset-dot ${isPos ? "" : "negative"}"></span>
+                <span>${p.nome}</span>
+                <span class="asset-symbol-tag">${p.simbolo}</span>
+                <span class="badge-pill badge-neutral">Posição encerrada</span>
               </div>
             </th>
-            <td class="num">${fmtQtd(a.quantidade)}</td>
-            <td class="num">${fmtBRL(a.preco_medio_brl)}</td>
-            <td class="num">${fmtBRL(a.preco_atual_brl)}</td>
-            <td class="num" style="font-weight:700; color:var(--text-primary);">${fmtBRL(a.valor_atual_brl)}</td>
+            <td class="num">0</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">R$ 0,00</td>
             <td class="num">
-              <span style="font-weight:700; color:${isLucro ? "var(--pos-text)" : "var(--neg-text)"};">
-                ${isLucro ? "+" : ""}${fmtBRL(a.lucro_prejuizo_brl)}
+              <span style="font-weight:700; color:${isPos ? "var(--pos-text)" : "var(--neg-text)"};">
+                ${isPos ? "+" : ""}${fmtBRL(p.lucro_realizado_brl)}
               </span>
-              <div style="font-size:0.72rem; color:var(--text-muted);">${fmtPct(a.lucro_prejuizo_pct)}</div>
+              <div style="font-size:0.7rem; color:var(--text-muted);">Lucro realizado</div>
             </td>
-            <td class="num">
-              <span class="badge-pill ${is24hPos ? "badge-pos" : "badge-neg"}">
-                ${is24hPos ? "↑" : "↓"} ${fmtPct(a.variacao_24h_pct)}
-              </span>
-            </td>
+            <td class="num">—</td>
           </tr>
         `;
-      })
-      .join("");
+      });
+
+    tbody.innerHTML = [...linhasAtivas, ...linhasEncerradas].join("");
   }
 
   const isTotalPos = fin.lucro_prejuizo_total_brl >= 0;
@@ -855,7 +918,7 @@ function renderizarTabelaAtivosVisaoGeral(ativos, fin) {
 
   if (elCount) elCount.textContent = `${fin.quantidade_ativos} ${fin.quantidade_ativos === 1 ? "moeda" : "moedas"}`;
   if (elInv) elInv.textContent = `Investido: ${fmtBRL(fin.total_investido_brl)}`;
-  if (elCur) elCur.textContent = fmtBRL(fin.patrimonio_total_brl);
+  if (elCur) elCur.textContent = fmtBRL(fin.patrimonio_cripto_brl);
   if (elBrl) {
     elBrl.textContent = `${isTotalPos ? "+" : ""}${fmtBRL(fin.lucro_prejuizo_total_brl)}`;
     elBrl.style.color = isTotalPos ? "var(--pos-text)" : "var(--neg-text)";
@@ -906,7 +969,7 @@ async function carregarHistoricoTransacoes(carteiraId) {
               </span>
             </td>
             <td class="num">${fmtQtd(t.quantidade)}</td>
-            <td class="num">${fmtBRL(t.preco_unitario)}</td>
+            <td class="num">${fmtPrecoUnitarioBRL(t.preco_unitario)}</td>
             <td class="num" style="font-weight:700;">${fmtBRL(t.valor_total)}</td>
             <td class="num">
               <button type="button" class="btn btn-danger-ghost" data-del-tx="${t.id}">
@@ -996,7 +1059,7 @@ function renderizarTabelaCarteiras(carteirasResumos) {
 }
 
 /* ==========================================================================
-   ABA 4: METAS DE PATRIMÔNIO
+   ABA 4: METAS DE PATRIMÔNIO (COM APORTE MENSAL ATÉ O PRAZO + LINK P/ SIMULADOR)
    ========================================================================== */
 function renderizarMetas(metas) {
   const container = document.getElementById("goals-list-container");
@@ -1010,6 +1073,25 @@ function renderizarMetas(metas) {
   container.innerHTML = metas
     .map((m) => {
       const pct = Number(m.percentual_progresso || 0);
+      const blocoAporteMensal =
+        !m.concluida && m.aporte_mensal_necessario !== null && m.aporte_mensal_necessario !== undefined
+          ? `
+            <div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border-subtle); display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.76rem;">
+              <span>Para atingir até o prazo (${m.meses_restantes} ${m.meses_restantes === 1 ? "mês" : "meses"}): <strong>${fmtBRL(m.aporte_mensal_necessario)}/mês</strong></span>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                data-simular-meta="${m.id}"
+                data-meta-atual="${m.patrimonio_atual}"
+                data-meta-aporte="${m.aporte_mensal_necessario}"
+                data-meta-meses="${m.meses_restantes}"
+              >
+                Simular como chegar na meta
+              </button>
+            </div>
+          `
+          : "";
+
       return `
         <div class="goal-card">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
@@ -1030,9 +1112,10 @@ function renderizarMetas(metas) {
           </div>
 
           <div style="font-size:0.75rem; color:var(--text-secondary); display:flex; justify-content:space-between;">
-            <span>Patrimônio atual: <strong>${fmtBRL(m.patrimonio_atual)}</strong></span>
+            <span>Patrimônio em cripto: <strong>${fmtBRL(m.patrimonio_atual)}</strong></span>
             <span>${m.concluida ? "🎉 Meta concluída!" : `Faltam ${fmtBRL(m.valor_faltante)}`}</span>
           </div>
+          ${blocoAporteMensal}
         </div>
       `;
     })
@@ -1050,10 +1133,30 @@ function renderizarMetas(metas) {
       }
     });
   });
+
+  container.querySelectorAll("[data-simular-meta]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const atual = Number(btn.getAttribute("data-meta-atual") || 0);
+      const aporte = Math.max(10, Number(btn.getAttribute("data-meta-aporte") || 500));
+      const meses = Math.min(360, Math.max(1, Number(btn.getAttribute("data-meta-meses") || 24)));
+
+      const inInicial = document.getElementById("sim-inicial");
+      const inAporte = document.getElementById("sim-aporte");
+      const inMeses = document.getElementById("sim-meses");
+
+      if (inInicial) inInicial.value = atual.toFixed(2);
+      if (inAporte) inAporte.value = aporte.toFixed(2);
+      if (inMeses) inMeses.value = String(meses);
+
+      document.querySelector('.nav-btn[data-view="simulator"]')?.click();
+      await executarSimulacaoAportes();
+      showToast("Simulador preenchido com os parâmetros da sua meta!");
+    });
+  });
 }
 
 /* ==========================================================================
-   ABA 5: SIMULADOR DE APORTES MENSAIS
+   ABA 5: SIMULADOR DE APORTES (3 CENÁRIOS + DCA HISTÓRICO REAL)
    ========================================================================== */
 async function executarSimulacaoAportes(e) {
   if (e) e.preventDefault();
@@ -1074,14 +1177,31 @@ async function executarSimulacaoAportes(e) {
     });
 
     const final = res.resultado_final;
+    const cen = res.cenarios || {};
     const elAportado = document.getElementById("sim-res-aportado");
     const elFinal = document.getElementById("sim-res-final");
     const elJuros = document.getElementById("sim-res-juros");
+    const elPess = document.getElementById("sim-res-pessimista");
+    const elPessNote = document.getElementById("sim-res-pessimista-note");
+    const elOtim = document.getElementById("sim-res-otimista");
+    const elOtimNote = document.getElementById("sim-res-otimista-note");
 
     if (elAportado) elAportado.textContent = fmtBRL(final.total_aportado_brl);
     if (elFinal) elFinal.textContent = fmtBRL(final.montante_final_brl);
     if (elJuros) {
-      elJuros.textContent = `+${fmtBRL(final.total_juros_rendimento_brl)} (${fmtPct(final.ganho_percentual_sobre_aportes)})`;
+      elJuros.textContent = `${fmtPct(res.parametros.rentabilidade_mensal_pct)} a.m. (${fmtPct(final.ganho_percentual_sobre_aportes)})`;
+    }
+    if (elPess && cen.pessimista) {
+      elPess.textContent = fmtBRL(cen.pessimista.montante_final_brl);
+      if (elPessNote) {
+        elPessNote.textContent = `Taxa: ${fmtPct(cen.pessimista.rentabilidade_mensal_pct)} a.m.`;
+      }
+    }
+    if (elOtim && cen.otimista) {
+      elOtim.textContent = fmtBRL(cen.otimista.montante_final_brl);
+      if (elOtimNote) {
+        elOtimNote.textContent = `Taxa: ${fmtPct(cen.otimista.rentabilidade_mensal_pct)} a.m.`;
+      }
     }
 
     const canvas = document.getElementById("chartSimulatorProjection");
@@ -1089,7 +1209,9 @@ async function executarSimulacaoAportes(e) {
 
     const serie = res.grafico_evolucao || [];
     const labels = serie.map((p) => `Mês ${p.mes}`);
-    const patEst = serie.map((p) => p.patrimonio_estimado_brl);
+    const patMod = serie.map((p) => p.patrimonio_moderado_brl ?? p.patrimonio_estimado_brl);
+    const patPess = serie.map((p) => p.patrimonio_pessimista_brl ?? p.patrimonio_estimado_brl);
+    const patOtim = serie.map((p) => p.patrimonio_otimista_brl ?? p.patrimonio_estimado_brl);
     const totAp = serie.map((p) => p.total_aportado_brl);
 
     if (state.charts.simulator) {
@@ -1102,21 +1224,37 @@ async function executarSimulacaoAportes(e) {
         labels,
         datasets: [
           {
-            label: "Patrimônio com Juros Compostos (R$)",
-            data: patEst,
+            label: "Cenário Otimista (R$)",
+            data: patOtim,
+            borderColor: "#10b981",
+            borderWidth: 2,
+            fill: false,
+            tension: 0.25,
+          },
+          {
+            label: "Cenário Moderado (R$)",
+            data: patMod,
             borderColor: "#047857",
-            backgroundColor: "rgba(16, 185, 129, 0.22)",
+            backgroundColor: "rgba(16, 185, 129, 0.18)",
             fill: true,
             borderWidth: 2.5,
             tension: 0.25,
           },
           {
-            label: "Total Investido do Bolso (R$)",
+            label: "Cenário Pessimista (R$)",
+            data: patPess,
+            borderColor: "#f59e0b",
+            borderWidth: 2,
+            fill: false,
+            tension: 0.25,
+          },
+          {
+            label: "Total Aportado do Bolso (R$)",
             data: totAp,
             borderColor: "#64748b",
             borderDash: [5, 5],
             fill: false,
-            borderWidth: 2,
+            borderWidth: 1.8,
             tension: 0.1,
           },
         ],
@@ -1144,6 +1282,36 @@ async function executarSimulacaoAportes(e) {
   }
 }
 
+async function executarBacktestDcaHistorico(e) {
+  if (e) e.preventDefault();
+  const moedaId = document.getElementById("dca-moeda")?.value || "bitcoin";
+  const aporte = Number(document.getElementById("dca-aporte")?.value || 100);
+  const outEl = document.getElementById("dca-historico-resultado");
+  if (!outEl) return;
+
+  outEl.textContent = "Consultando histórico real de preços na CoinGecko...";
+  try {
+    const res = await apiFetch("/simulador/dca-historico", {
+      method: "POST",
+      body: JSON.stringify({
+        moeda_id: moedaId,
+        aporte_mensal: aporte,
+        meses: 12,
+      }),
+    });
+    const isPos = res.lucro_prejuizo_brl >= 0;
+    outEl.innerHTML = `
+      <strong>Resultado Real (${res.nome} - últimos ${res.meses} meses):</strong><br>
+      Total aportado: <strong>${fmtBRL(res.total_aportado_brl)}</strong> ·
+      Acumulado: <strong>${fmtQtd(res.quantidade_total_acumulada)} ${res.simbolo}</strong> (PM: ${fmtPrecoUnitarioBRL(res.preco_medio_compra_brl)})<br>
+      Patrimônio hoje: <strong>${fmtBRL(res.patrimonio_final_real_brl)}</strong>
+      (<span style="color:${isPos ? "var(--pos-text)" : "var(--neg-text)"}; font-weight:700;">${isPos ? "+" : ""}${fmtBRL(res.lucro_prejuizo_brl)} / ${fmtPct(res.lucro_prejuizo_pct)}</span>)
+    `;
+  } catch (err) {
+    outEl.textContent = `Não foi possível simular o histórico real: ${err.message}`;
+  }
+}
+
 /* ==========================================================================
    ABA 6: ALERTAS NO WHATSAPP
    ========================================================================== */
@@ -1158,8 +1326,9 @@ function renderizarMoedasAcompanhadas(lista) {
 
   tbody.innerHTML = lista
     .map((m) => {
-      const pos24 = m.variacao_24h_pct >= 0;
-      const pos7d = m.variacao_7d_pct >= 0;
+      const indisp = Boolean(m.preco_indisponivel) || m.preco_atual_brl === null;
+      const pos24 = (m.variacao_24h_pct || 0) >= 0;
+      const pos7d = (m.variacao_7d_pct || 0) >= 0;
       return `
         <tr>
           <th scope="row">
@@ -1167,14 +1336,23 @@ function renderizarMoedasAcompanhadas(lista) {
               <span class="asset-dot ${pos7d ? "" : "negative"}"></span>
               <span>${m.nome}</span>
               <span class="asset-symbol-tag">${m.simbolo}</span>
+              ${m.contingencia ? `<span class="badge-pill badge-neutral">Contingência</span>` : ""}
             </div>
           </th>
-          <td class="num" style="font-weight:700;">${fmtBRL(m.preco_atual_brl)}</td>
+          <td class="num" style="font-weight:700;">${indisp ? "Preço indisponível" : fmtPrecoUnitarioBRL(m.preco_atual_brl)}</td>
           <td class="num">
-            <span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_24h_pct)}</span>
+            ${
+              m.variacao_24h_pct === null || m.variacao_24h_pct === undefined
+                ? "—"
+                : `<span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_24h_pct)}</span>`
+            }
           </td>
           <td class="num">
-            <span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_7d_pct)}</span>
+            ${
+              m.variacao_7d_pct === null || m.variacao_7d_pct === undefined
+                ? "—"
+                : `<span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(m.variacao_7d_pct)}</span>`
+            }
           </td>
           <td class="num">
             <button type="button" class="btn btn-danger-ghost" data-del-watch="${m.id}">Remover</button>
@@ -1218,6 +1396,7 @@ async function carregarRadarEAlertas() {
    ========================================================================== */
 async function carregarCotacoesMercado() {
   const tbody = document.getElementById("tbody-market-quotes");
+  const statusInfo = document.getElementById("market-status-info");
   if (!tbody) return;
 
   try {
@@ -1225,28 +1404,51 @@ async function carregarCotacoesMercado() {
     const res = await apiFetch(`/precos?moedas=${encodeURIComponent(ids || "bitcoin,ethereum,solana")}`);
     const precos = res.precos || [];
 
+    if (statusInfo) {
+      if (res.possui_contingencia) {
+        statusInfo.textContent = "⚠️ Algumas cotações estão indisponíveis ou em cache de contingência da CoinGecko.";
+      } else {
+        statusInfo.textContent = "Preços atualizados diretamente da CoinGecko em Reais (BRL).";
+      }
+    }
+
     tbody.innerHTML = precos
       .map((p) => {
-        const pos24 = p.variacao_24h_pct >= 0;
-        const pos7d = p.variacao_7d_pct >= 0;
+        const indisp = Boolean(p.preco_indisponivel) || p.preco_atual_brl === null;
+        const pos24 = (p.variacao_24h_pct || 0) >= 0;
+        const pos7d = (p.variacao_7d_pct || 0) >= 0;
+        const tagCont = indisp
+          ? `<span class="badge-pill badge-neg">Indisponível</span>`
+          : p.contingencia
+          ? `<span class="badge-pill badge-neutral">Contingência</span>`
+          : "";
         return `
           <tr>
             <th scope="row">
               <div class="asset-cell">
                 <span class="asset-dot ${pos24 ? "" : "negative"}"></span>
                 <span>${p.nome}</span>
+                ${tagCont}
               </div>
             </th>
             <td><span class="asset-symbol-tag">${p.simbolo}</span></td>
-            <td class="num" style="font-weight:700;">${fmtBRL(p.preco_atual_brl)}</td>
+            <td class="num" style="font-weight:700;">${indisp ? "Preço indisponível" : fmtPrecoUnitarioBRL(p.preco_atual_brl)}</td>
             <td class="num">
-              <span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_24h_pct)}</span>
+              ${
+                p.variacao_24h_pct === null || p.variacao_24h_pct === undefined
+                  ? "—"
+                  : `<span class="badge-pill ${pos24 ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_24h_pct)}</span>`
+              }
             </td>
             <td class="num">
-              <span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_7d_pct)}</span>
+              ${
+                p.variacao_7d_pct === null || p.variacao_7d_pct === undefined
+                  ? "—"
+                  : `<span class="badge-pill ${pos7d ? "badge-pos" : "badge-neg"}">${fmtPct(p.variacao_7d_pct)}</span>`
+              }
             </td>
             <td class="num">
-              <button type="button" class="btn btn-outline btn-sm" data-buy-coin="${p.moeda_id}" data-buy-price="${p.preco_atual_brl}">
+              <button type="button" class="btn btn-outline btn-sm" data-buy-coin="${p.moeda_id}" data-buy-price="${p.preco_atual_brl || ""}">
                 Comprar ${p.simbolo}
               </button>
             </td>
@@ -1262,7 +1464,7 @@ async function carregarCotacoesMercado() {
         const modalSel = document.getElementById("modal-tx-moeda");
         const modalPreco = document.getElementById("modal-tx-preco");
         if (modalSel) modalSel.value = moedaId;
-        if (modalPreco && preco > 0) modalPreco.value = preco.toFixed(2);
+        if (modalPreco && preco > 0) modalPreco.value = preco;
         document.getElementById("modal-quick-tx")?.showModal();
       });
     });
@@ -1275,7 +1477,6 @@ async function carregarCotacoesMercado() {
    EVENTOS DOS FORMULÁRIOS DO PAINEL
    ========================================================================== */
 function setupEventHandlers() {
-  // Troca de moeda nos selects
   const txSelect = document.getElementById("tx-moeda-select");
   txSelect?.addEventListener("change", () => {
     const opt = txSelect.options[txSelect.selectedIndex];
@@ -1287,7 +1488,6 @@ function setupEventHandlers() {
 
   document.getElementById("modal-tx-moeda")?.addEventListener("change", atualizarPrecoSugeridoModal);
 
-  // Troca de carteira no topo
   const walletSelector = document.getElementById("wallet-selector");
   walletSelector?.addEventListener("change", async () => {
     state.carteiraId = Number(walletSelector.value);
@@ -1295,17 +1495,16 @@ function setupEventHandlers() {
     await recarregarDashboardCompleto();
   });
 
-  // Botão "Preencher Cotação Atual"
   document.getElementById("btn-fill-live-price")?.addEventListener("click", async () => {
     await atualizarHintPrecoInline();
     const hint = document.getElementById("tx-live-price-hint");
     const precoInput = document.getElementById("tx-preco");
     if (hint?.dataset.livePrice && precoInput) {
-      precoInput.value = Number(hint.dataset.livePrice).toFixed(2);
+      precoInput.value = Number(hint.dataset.livePrice);
     }
   });
 
-  // Form Inline: Registrar Compra ou Venda
+  // Form Inline: Registrar Compra ou Venda (com data_transacao opcional)
   document.getElementById("form-inline-transaction")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const moedaId = document.getElementById("tx-moeda-select").value;
@@ -1314,6 +1513,7 @@ function setupEventHandlers() {
     const quantidade = Number(document.getElementById("tx-quantidade").value);
     const preco = Number(document.getElementById("tx-preco").value);
     const taxa = Number(document.getElementById("tx-taxa").value || 0);
+    const dataInput = document.getElementById("tx-data")?.value || null;
 
     try {
       await apiFetch("/transacoes", {
@@ -1326,10 +1526,12 @@ function setupEventHandlers() {
           quantidade,
           preco_unitario: preco,
           taxa,
+          data_transacao: dataInput || null,
         }),
       });
       showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) salva com sucesso!`);
       document.getElementById("tx-quantidade").value = "";
+      if (document.getElementById("tx-data")) document.getElementById("tx-data").value = "";
       await recarregarDashboardCompleto();
     } catch (err) {
       showToast(err.message, true);
@@ -1346,6 +1548,7 @@ function setupEventHandlers() {
     const quantidade = Number(document.getElementById("modal-tx-quantidade").value);
     const preco = Number(document.getElementById("modal-tx-preco").value);
     const taxa = Number(document.getElementById("modal-tx-taxa").value || 0);
+    const dataModal = document.getElementById("modal-tx-data")?.value || null;
 
     try {
       await apiFetch("/transacoes", {
@@ -1358,10 +1561,12 @@ function setupEventHandlers() {
           quantidade,
           preco_unitario: preco,
           taxa,
+          data_transacao: dataModal || null,
         }),
       });
       document.getElementById("modal-quick-tx")?.close();
       document.getElementById("modal-tx-quantidade").value = "";
+      if (document.getElementById("modal-tx-data")) document.getElementById("modal-tx-data").value = "";
       showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) registrada!`);
       await recarregarDashboardCompleto();
     } catch (err) {
@@ -1369,7 +1574,6 @@ function setupEventHandlers() {
     }
   });
 
-  // Botão Registrar Valor de Hoje no Histórico
   document.getElementById("btn-snapshot-today")?.addEventListener("click", async () => {
     try {
       await apiFetch(`/evolucao/carteira/${state.carteiraId}/registrar`, { method: "POST" });
@@ -1380,7 +1584,6 @@ function setupEventHandlers() {
     }
   });
 
-  // Form Criar Meta
   document.getElementById("form-create-goal")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const titulo = document.getElementById("goal-titulo").value;
@@ -1405,7 +1608,6 @@ function setupEventHandlers() {
     }
   });
 
-  // Form Criar Carteira
   document.getElementById("form-create-wallet")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const nome = document.getElementById("wallet-nome").value;
@@ -1432,10 +1634,9 @@ function setupEventHandlers() {
     }
   });
 
-  // Form Simulador
   document.getElementById("form-simulator")?.addEventListener("submit", executarSimulacaoAportes);
+  document.getElementById("form-dca-historico")?.addEventListener("submit", executarBacktestDcaHistorico);
 
-  // Form Atualizar WhatsApp
   document.getElementById("form-update-phone")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const telefone = document.getElementById("alert-phone").value;
@@ -1451,7 +1652,6 @@ function setupEventHandlers() {
     }
   });
 
-  // Form Adicionar Moeda ao Monitoramento
   document.getElementById("form-add-watched-coin")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const sel = document.getElementById("watch-coin-select");
@@ -1475,11 +1675,14 @@ function setupEventHandlers() {
     }
   });
 
-  // Botões de Disparo WhatsApp
   document.getElementById("btn-test-whatsapp")?.addEventListener("click", async () => {
     try {
       const res = await apiFetch(`/alertas/enviar-teste/${state.usuarioId}`, { method: "POST" });
-      showToast(`Mensagem de teste enviada (${res.envio?.modo_envio || "simulado"})!`);
+      if (res.envio?.enviado) {
+        showToast(`Mensagem de teste enviada via ${res.envio.canal}!`);
+      } else {
+        showToast(res.envio?.observacao || "Envio externo não realizado (verifique chaves Twilio/Telegram no .env).", true);
+      }
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1488,14 +1691,17 @@ function setupEventHandlers() {
   document.getElementById("btn-send-weekly-report")?.addEventListener("click", async () => {
     try {
       const res = await apiFetch(`/alertas/disparar-relatorio/${state.usuarioId}`, { method: "POST" });
-      showToast(`Resumo semanal enviado (${res.envio?.modo_envio || "simulado"})!`);
+      if (res.envio?.enviado) {
+        showToast(`Resumo semanal enviado via ${res.envio.canal}!`);
+      } else {
+        showToast(res.envio?.observacao || "Resumo gerado, mas envio externo não realizado (verifique .env).", true);
+      }
       await carregarRadarEAlertas();
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  // Botão Atualizar Preços na aba Mercado
   document.getElementById("btn-refresh-quotes")?.addEventListener("click", async () => {
     await carregarCotacoesMercado();
     await recarregarDashboardCompleto();
@@ -1512,12 +1718,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupDialogs();
   setupEventHandlers();
 
-  if (state.autenticado && state.usuarioId > 0) {
-    alternarTelaAutenticacao(true);
-    await carregarCatalogoMoedas();
-    await recarregarDashboardCompleto(false);
+  if (state.token && state.usuarioId > 0) {
+    try {
+      const me = await apiFetch("/usuarios/me");
+      state.usuarioId = me.id;
+      alternarTelaAutenticacao(true);
+      await carregarCatalogoMoedas();
+      await recarregarDashboardCompleto(false);
+    } catch {
+      limparSessaoLocal();
+      alternarTelaAutenticacao(false);
+    }
   } else {
     alternarTelaAutenticacao(false);
-    await carregarContasAcessoRapido();
   }
 });

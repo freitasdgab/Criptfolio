@@ -8,8 +8,10 @@ __pycache__/
 # Variáveis de ambiente e segredos
 .env
 
+# Pasta de imagens de referência externa (não faz parte do projeto)
+insurance-claims-operations-scorecard-loss-performance-dashboard-interface/
+
 # Logs e arquivos temporários
 *.log
 .DS_Store
 Thumbs.db
-insurance-claims-operations-scorecard-loss-performance-dashboard-interface/

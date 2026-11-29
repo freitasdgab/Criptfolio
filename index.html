@@ -86,14 +86,6 @@
               Entrar
             </button>
           </form>
-
-          <!-- Acesso Rápido para Contas já cadastradas no Banco Local -->
-          <div class="quick-access-box" id="quick-access-container">
-            <span class="quick-access-title">Acesso rápido (Contas disponíveis):</span>
-            <div class="quick-users-list" id="quick-users-list">
-              <span class="field-hint">Carregando contas...</span>
-            </div>
-          </div>
         </div>
 
         <!-- ABA 2: CRIAR CONTA (SIMPLES E DIRETO) -->
@@ -460,16 +452,22 @@
                   <input type="number" id="tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="Ex: 0.025" required>
                 </div>
                 <div class="field-group">
-                  <label for="tx-preco">Preço UnitárioPago (R$)</label>
-                  <input type="number" id="tx-preco" class="input-control" step="0.01" min="0.01" placeholder="Ex: 360000.00" required>
+                  <label for="tx-preco">Preço Unitário Pago (R$)</label>
+                  <input type="number" id="tx-preco" class="input-control" step="0.0000000001" min="0.0000000001" placeholder="Ex: 360000.00 ou 0.00005" required>
                 </div>
               </div>
 
-              <div class="field-group">
-                <label for="tx-taxa">Taxa da Corretora / Rede (R$)</label>
-                <input type="number" id="tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
-                <span class="field-hint" id="tx-live-price-hint">Consultando cotação atual...</span>
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="tx-taxa">Taxa da Corretora / Rede (R$)</label>
+                  <input type="number" id="tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
+                </div>
+                <div class="field-group">
+                  <label for="tx-data">Data e Hora da Operação (Opcional)</label>
+                  <input type="datetime-local" id="tx-data" class="input-control" title="Deixe em branco para usar a data/hora atual ou escolha uma data passada">
+                </div>
               </div>
+              <span class="field-hint" id="tx-live-price-hint">Consultando cotação atual...</span>
 
               <div class="form-actions-row">
                 <button type="button" class="btn btn-outline" id="btn-fill-live-price">
@@ -683,10 +681,43 @@
                 <div class="mini-stat-note">Inicial + Aportes mensais</div>
               </div>
               <div class="mini-stat-box">
-                <div class="mini-stat-label">Patrimônio Final Estimado</div>
+                <div class="mini-stat-label">Cenário Moderado (Base)</div>
                 <div class="mini-stat-val" id="sim-res-final">R$ 0,00</div>
                 <div class="mini-stat-note" id="sim-res-juros">+R$ 0,00 em rendimentos</div>
               </div>
+              <div class="mini-stat-box">
+                <div class="mini-stat-label">Cenário Pessimista</div>
+                <div class="mini-stat-val" id="sim-res-pessimista">R$ 0,00</div>
+                <div class="mini-stat-note" id="sim-res-pessimista-note">Conservador</div>
+              </div>
+              <div class="mini-stat-box">
+                <div class="mini-stat-label">Cenário Otimista</div>
+                <div class="mini-stat-val" id="sim-res-otimista">R$ 0,00</div>
+                <div class="mini-stat-note" id="sim-res-otimista-note">Ciclo de alta</div>
+              </div>
+            </div>
+
+            <!-- Backtest DCA com Histórico Real da CoinGecko -->
+            <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--border-subtle);">
+              <h3 style="font-size:0.9rem; font-weight:700; margin-bottom:6px;">Backtest Real (CoinGecko): E se eu tivesse aportado nos últimos 12 meses?</h3>
+              <form id="form-dca-historico" class="form-grid">
+                <div class="form-row-2">
+                  <div class="field-group">
+                    <label for="dca-moeda">Moeda</label>
+                    <select id="dca-moeda" class="select-control">
+                      <option value="bitcoin">Bitcoin (BTC)</option>
+                      <option value="ethereum">Ethereum (ETH)</option>
+                      <option value="solana">Solana (SOL)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label for="dca-aporte">Aporte Mensal (R$)</label>
+                    <input type="number" id="dca-aporte" class="input-control" step="50" min="10" value="100" required>
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-outline">Simular Histórico Real (12 Meses)</button>
+              </form>
+              <div id="dca-historico-resultado" class="field-hint" style="margin-top:10px;"></div>
             </div>
           </article>
 
@@ -859,12 +890,17 @@
         <div class="form-row-2">
           <div class="field-group">
             <label for="modal-tx-preco">Preço Unitário (R$)</label>
-            <input type="number" id="modal-tx-preco" class="input-control" step="0.01" min="0.01" required>
+            <input type="number" id="modal-tx-preco" class="input-control" step="0.0000000001" min="0.0000000001" required>
           </div>
           <div class="field-group">
             <label for="modal-tx-taxa">Taxa (R$)</label>
             <input type="number" id="modal-tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
           </div>
+        </div>
+
+        <div class="field-group">
+          <label for="modal-tx-data">Data e Hora da Operação (Opcional)</label>
+          <input type="datetime-local" id="modal-tx-data" class="input-control">
         </div>
 
         <div class="dialog-actions">

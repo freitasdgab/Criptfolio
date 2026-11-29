@@ -1,16 +1,24 @@
+import logging
 from datetime import date
-from fastapi import APIRouter, status
+from typing import List, Dict, Any
+from fastapi import APIRouter, Depends, status
 
+from backend.auth import garantir_propriedade_carteira, obter_usuario_atual
 from backend.database import get_db_cursor
 from backend.services.portfolio import calcular_resumo_carteira
+
+logger = logging.getLogger("criptfolio.evolucao")
 
 router = APIRouter(prefix="/evolucao", tags=["8. Evolução do Patrimônio (Gráfico de Linha)"])
 
 
 def registrar_snapshot_diario_carteira(carteira_id: int) -> dict:
-    """Calcula o valor atual da carteira e salva/atualiza o registro do dia em historico_patrimonio."""
+    """
+    Calcula o valor atual em cripto da carteira e salva/atualiza o registro do dia em historico_patrimonio.
+    Usa patrimonio_cripto_brl para refletir a evolução real dos ativos investidos.
+    """
     resumo = calcular_resumo_carteira(carteira_id)
-    valor_patrimonio = resumo["resumo_financeiro"]["patrimonio_total_brl"]
+    valor_patrimonio = resumo["resumo_financeiro"]["patrimonio_cripto_brl"]
     total_investido = resumo["resumo_financeiro"]["total_investido_brl"]
     hoje = date.today()
 
@@ -34,12 +42,36 @@ def registrar_snapshot_diario_carteira(carteira_id: int) -> dict:
     }
 
 
+def registrar_snapshots_todas_carteiras() -> List[Dict[str, Any]]:
+    """
+    Job diário do APScheduler: grava o snapshot de todas as carteiras automaticamente
+    para evitar buracos no gráfico de evolução e permitir a comparação semanal de 7 dias atrás.
+    """
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT id FROM carteiras ORDER BY id ASC")
+        carteiras = cursor.fetchall()
+
+    resultados: List[Dict[str, Any]] = []
+    for c in carteiras:
+        try:
+            snap = registrar_snapshot_diario_carteira(c["id"])
+            resultados.append(snap)
+        except Exception as exc:
+            logger.error("Erro ao salvar snapshot diário da carteira %s: %s", c["id"], exc)
+            resultados.append({"carteira_id": c["id"], "erro": str(exc)})
+    return resultados
+
+
 @router.post(
     "/carteira/{carteira_id}/registrar",
     status_code=status.HTTP_200_OK,
     summary="Salvar/atualizar o registro diário do valor da carteira",
 )
-def salvar_registro_diario(carteira_id: int):
+def salvar_registro_diario(
+    carteira_id: int,
+    usuario_atual: dict = Depends(obter_usuario_atual),
+):
+    garantir_propriedade_carteira(carteira_id, usuario_atual)
     return registrar_snapshot_diario_carteira(carteira_id)
 
 
@@ -47,8 +79,11 @@ def salvar_registro_diario(carteira_id: int):
     "/carteira/{carteira_id}",
     summary="Obter histórico diário de evolução do patrimônio para o gráfico de linha",
 )
-def obter_evolucao_carteira(carteira_id: int):
-    # Garante que o snapshot de hoje já esteja atualizado ao consultar o gráfico
+def obter_evolucao_carteira(
+    carteira_id: int,
+    usuario_atual: dict = Depends(obter_usuario_atual),
+):
+    garantir_propriedade_carteira(carteira_id, usuario_atual)
     snapshot_hoje = registrar_snapshot_diario_carteira(carteira_id)
 
     with get_db_cursor() as cursor:
@@ -68,7 +103,9 @@ def obter_evolucao_carteira(carteira_id: int):
             "data": str(r["data_registro"]),
             "valor_patrimonio_brl": float(r["valor_patrimonio"]),
             "total_investido_brl": float(r["total_investido"]),
-            "lucro_acumulado_brl": round(float(r["valor_patrimonio"]) - float(r["total_investido"]), 2),
+            "lucro_acumulado_brl": round(
+                float(r["valor_patrimonio"]) - float(r["total_investido"]), 2
+            ),
         }
         for r in rows
     ]

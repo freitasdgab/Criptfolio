@@ -1,4 +1,3 @@
-from typing import List
 from fastapi import APIRouter, HTTPException, Query, status
 
 from backend.services.coingecko import (
@@ -39,28 +38,33 @@ def obter_precos_moedas(
             detail="Informe pelo menos uma moeda no parâmetro 'moedas'.",
         )
 
-    ids_normalizados = [normalizar_moeda_id(m) for m in lista_raw]
+    ids_normalizados = []
+    for m in lista_raw:
+        norm = normalizar_moeda_id(m)
+        if norm and norm not in ids_normalizados:
+            ids_normalizados.append(norm)
+
     dados = buscar_precos_coingecko(ids_normalizados)
 
     encontradas = []
-    nao_encontradas = []
-    for m_id in ids_normalizados:
-        if m_id in dados:
-            encontradas.append(dados[m_id])
-        else:
-            nao_encontradas.append(m_id)
+    indisponiveis = []
+    possui_contingencia = False
 
-    if not encontradas:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Nenhuma das moedas informadas foi encontrada na CoinGecko: {', '.join(nao_encontradas)}",
-        )
+    for m_id in ids_normalizados:
+        item = dados.get(m_id)
+        if item:
+            encontradas.append(item)
+            if item.get("preco_indisponivel"):
+                indisponiveis.append(m_id)
+            if item.get("contingencia"):
+                possui_contingencia = True
 
     return {
         "moeda_referencia": "BRL",
         "quantidade": len(encontradas),
+        "possui_contingencia": possui_contingencia,
+        "indisponiveis": indisponiveis,
         "precos": encontradas,
-        "nao_encontradas": nao_encontradas,
     }
 
 
