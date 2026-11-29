@@ -1,18 +1,20 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.auth import garantir_propriedade_carteira, obter_usuario_atual
 from backend.database import get_db_cursor
 from backend.schemas import TransacaoCreate, TransacaoResponse
-from backend.services.coingecko import normalizar_moeda_id
+from backend.services.coingecko import buscar_precos_coingecko, normalizar_moeda_id
 
 router = APIRouter(prefix="/transacoes", tags=["3. Transações"])
 
 ZERO = Decimal("0")
 TOLERANCIA_QTD = Decimal("0.00000001")
 TOLERANCIA_BRL = Decimal("0.01")
+QTD_QUANTIZE = Decimal("0.00000001")
+PRECO_QUANTIZE = Decimal("0.0000000001")
 
 
 def _d(valor: Any) -> Decimal:
@@ -75,7 +77,7 @@ def _validar_historico_cronologico_moeda(
     "",
     response_model=TransacaoResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Registrar compra ou venda de criptomoeda (com data retroativa opcional e lock de concorrência)",
+    summary="Registrar compra ou venda de criptomoeda (por quantidade ou valor em R$, com cálculo automático pela cotação)",
 )
 def registrar_transacao(
     payload: TransacaoCreate,
@@ -88,6 +90,62 @@ def registrar_transacao(
         if payload.data_transacao
         else datetime.now().replace(microsecond=0)
     )
+
+    # Resolve preço unitário, quantidade e valor financeiro caso o usuário envie Valor em R$ ou omita o preço unitário
+    preco_efetivo: Optional[Decimal] = (
+        _d(payload.preco_unitario) if payload.preco_unitario is not None else None
+    )
+    qtd_efetiva: Optional[Decimal] = (
+        _d(payload.quantidade) if payload.quantidade is not None else None
+    )
+    valor_brl_efetivo: Optional[Decimal] = (
+        _d(payload.valor_investido_brl)
+        if payload.valor_investido_brl is not None
+        else None
+    )
+
+    if preco_efetivo is None or preco_efetivo <= ZERO:
+        if (
+            qtd_efetiva is not None
+            and qtd_efetiva > ZERO
+            and valor_brl_efetivo is not None
+            and valor_brl_efetivo > ZERO
+        ):
+            preco_efetivo = (valor_brl_efetivo / qtd_efetiva).quantize(
+                PRECO_QUANTIZE, rounding=ROUND_HALF_UP
+            )
+        else:
+            dados_cotacao = buscar_precos_coingecko([moeda_id]).get(moeda_id, {})
+            preco_live = dados_cotacao.get("preco_atual_brl")
+            if dados_cotacao.get("preco_indisponivel") or preco_live is None or float(preco_live) <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"Não foi possível obter a cotação atual de {simbolo} automaticamente. "
+                        f"Por favor, informe o preço unitário da moeda em R$."
+                    ),
+                )
+            preco_efetivo = _d(preco_live).quantize(
+                PRECO_QUANTIZE, rounding=ROUND_HALF_UP
+            )
+
+    if qtd_efetiva is None or qtd_efetiva <= ZERO:
+        if valor_brl_efetivo is None or valor_brl_efetivo <= ZERO:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Informe a quantidade de criptomoedas ou o valor em R$ da operação.",
+            )
+        qtd_efetiva = (valor_brl_efetivo / preco_efetivo).quantize(
+            QTD_QUANTIZE, rounding=ROUND_HALF_UP
+        )
+        if qtd_efetiva <= ZERO:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"O valor informado (R$ {float(valor_brl_efetivo):,.2f}) resulta em uma quantidade "
+                    f"menor que o mínimo suportado (0.00000001 {simbolo}) para a cotação de R$ {float(preco_efetivo):,.2f}."
+                ),
+            )
 
     with get_db_cursor(commit=True) as cursor:
         # 1. Bloqueia a linha da carteira com SELECT ... FOR UPDATE para evitar condição de corrida
@@ -124,8 +182,8 @@ def registrar_transacao(
             "moeda_id": moeda_id,
             "simbolo": simbolo,
             "tipo": payload.tipo,
-            "quantidade": payload.quantidade,
-            "preco_unitario": payload.preco_unitario,
+            "quantidade": qtd_efetiva,
+            "preco_unitario": preco_efetivo,
             "taxa": payload.taxa,
             "data_transacao": data_tx,
         }
@@ -147,7 +205,7 @@ def registrar_transacao(
                 else:
                     caixa += (q * p) - tx_taxa
 
-            custo_compra = (_d(payload.quantidade) * _d(payload.preco_unitario)) + _d(payload.taxa)
+            custo_compra = (qtd_efetiva * preco_efetivo) + _d(payload.taxa)
             if custo_compra > caixa + TOLERANCIA_BRL:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -170,8 +228,8 @@ def registrar_transacao(
                 moeda_id,
                 simbolo,
                 payload.tipo,
-                payload.quantidade,
-                payload.preco_unitario,
+                qtd_efetiva,
+                preco_efetivo,
                 payload.taxa,
                 data_tx,
             ),

@@ -1109,6 +1109,63 @@ body {
   color: var(--text-muted);
 }
 
+/* Seletor de Modo de Ordem (Por Quantidade vs Por Valor em R$) e Resumo de Cálculo */
+.tx-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background-color: var(--bg-main);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+}
+
+.tx-mode-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 7px 10px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+
+.tx-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.tx-mode-btn.active {
+  background-color: #ffffff;
+  color: var(--emerald-700);
+  border-color: var(--emerald-200);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.input-control.input-calculated {
+  background-color: var(--emerald-50);
+  border-color: var(--emerald-300);
+  color: var(--emerald-700);
+}
+
+.tx-calc-summary {
+  background-color: var(--emerald-50);
+  border: 1px solid var(--emerald-200);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.tx-calc-summary strong {
+  color: var(--emerald-700);
+  font-weight: 700;
+}
+
 /* Grade de Metas */
 .goals-cards-grid {
   display: grid;

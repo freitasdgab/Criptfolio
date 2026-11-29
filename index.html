@@ -446,26 +446,47 @@
                 </div>
               </div>
 
-              <div class="form-row-2">
-                <div class="field-group">
-                  <label for="tx-quantidade">Quantidade</label>
-                  <input type="number" id="tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="Ex: 0.025" required>
-                </div>
-                <div class="field-group">
-                  <label for="tx-preco">Preço Unitário Pago (R$)</label>
-                  <input type="number" id="tx-preco" class="input-control" step="0.0000000001" min="0.0000000001" placeholder="Ex: 360000.00 ou 0.00005" required>
+              <div class="field-group">
+                <label>Como deseja informar a ordem?</label>
+                <div class="tx-mode-switch" role="radiogroup" aria-label="Modo de preenchimento da ordem">
+                  <button type="button" class="tx-mode-btn active" data-tx-mode="quantidade" data-tx-target="inline" aria-pressed="true">
+                    Por Quantidade de Moeda
+                  </button>
+                  <button type="button" class="tx-mode-btn" data-tx-mode="valor" data-tx-target="inline" aria-pressed="false">
+                    Por Valor Comprado (R$)
+                  </button>
                 </div>
               </div>
 
               <div class="form-row-2">
                 <div class="field-group">
+                  <label for="tx-quantidade" id="lbl-tx-quantidade">Quantidade (<span id="tx-qtd-sym">BTC</span>)</label>
+                  <input type="number" id="tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="Ex: 0.025" required>
+                </div>
+                <div class="field-group">
+                  <label for="tx-valor-brl" id="lbl-tx-valor-brl">Valor da Compra/Venda (R$)</label>
+                  <input type="number" id="tx-valor-brl" class="input-control" step="0.01" min="0.01" placeholder="Ex: 500.00" required>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="field-group">
+                  <label for="tx-preco">Cotação / Preço da Moeda (R$)</label>
+                  <input type="number" id="tx-preco" class="input-control" step="0.0000000001" min="0.0000000001" placeholder="Ex: 360000.00 ou 0.00005" required>
+                </div>
+                <div class="field-group">
                   <label for="tx-taxa">Taxa da Corretora / Rede (R$)</label>
                   <input type="number" id="tx-taxa" class="input-control" step="0.01" min="0" value="0.00">
                 </div>
-                <div class="field-group">
-                  <label for="tx-data">Data e Hora da Operação (Opcional)</label>
-                  <input type="datetime-local" id="tx-data" class="input-control" title="Deixe em branco para usar a data/hora atual ou escolha uma data passada">
-                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="tx-data">Data e Hora da Operação (Opcional)</label>
+                <input type="datetime-local" id="tx-data" class="input-control" title="Deixe em branco para usar a data/hora atual ou escolha uma data passada">
+              </div>
+
+              <div class="tx-calc-summary" id="tx-calc-summary">
+                Informe a quantidade ou o valor em R$ para ver o cálculo automático pela cotação.
               </div>
               <span class="field-hint" id="tx-live-price-hint">Consultando cotação atual...</span>
 
@@ -868,28 +889,46 @@
       </div>
 
       <form id="form-modal-transaction" class="form-grid">
-        <div class="field-group">
-          <label for="modal-tx-moeda">Criptomoeda</label>
-          <select id="modal-tx-moeda" class="select-control" autofocus required></select>
-        </div>
-
         <div class="form-row-2">
+          <div class="field-group">
+            <label for="modal-tx-moeda">Criptomoeda</label>
+            <select id="modal-tx-moeda" class="select-control" autofocus required></select>
+          </div>
           <div class="field-group">
             <label for="modal-tx-tipo">Operação</label>
             <select id="modal-tx-tipo" class="select-control" required>
-              <option value="compra">Compra</option>
-              <option value="venda">Venda</option>
+              <option value="compra">Compra (Aporte)</option>
+              <option value="venda">Venda (Realização)</option>
             </select>
           </div>
-          <div class="field-group">
-            <label for="modal-tx-quantidade">Quantidade</label>
-            <input type="number" id="modal-tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="0.05" required>
+        </div>
+
+        <div class="field-group">
+          <label>Como deseja informar a ordem?</label>
+          <div class="tx-mode-switch" role="radiogroup" aria-label="Modo de preenchimento da ordem rápida">
+            <button type="button" class="tx-mode-btn active" data-tx-mode="quantidade" data-tx-target="modal" aria-pressed="true">
+              Por Quantidade de Moeda
+            </button>
+            <button type="button" class="tx-mode-btn" data-tx-mode="valor" data-tx-target="modal" aria-pressed="false">
+              Por Valor Comprado (R$)
+            </button>
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="field-group">
-            <label for="modal-tx-preco">Preço Unitário (R$)</label>
+            <label for="modal-tx-quantidade" id="lbl-modal-tx-quantidade">Quantidade (<span id="modal-tx-qtd-sym">BTC</span>)</label>
+            <input type="number" id="modal-tx-quantidade" class="input-control" step="0.00000001" min="0.00000001" placeholder="Ex: 0.05" required>
+          </div>
+          <div class="field-group">
+            <label for="modal-tx-valor-brl" id="lbl-modal-tx-valor-brl">Valor em R$</label>
+            <input type="number" id="modal-tx-valor-brl" class="input-control" step="0.01" min="0.01" placeholder="Ex: 500.00" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field-group">
+            <label for="modal-tx-preco">Cotação / Preço da Moeda (R$)</label>
             <input type="number" id="modal-tx-preco" class="input-control" step="0.0000000001" min="0.0000000001" required>
           </div>
           <div class="field-group">
@@ -901,6 +940,10 @@
         <div class="field-group">
           <label for="modal-tx-data">Data e Hora da Operação (Opcional)</label>
           <input type="datetime-local" id="modal-tx-data" class="input-control">
+        </div>
+
+        <div class="tx-calc-summary" id="modal-tx-calc-summary">
+          Informe a quantidade ou o valor em R$ para calcular automaticamente pela cotação.
         </div>
 
         <div class="dialog-actions">

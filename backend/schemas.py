@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from decimal import Decimal
 from typing import Optional, Literal
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
 # ==========================================
@@ -62,14 +62,38 @@ class TransacaoCreate(BaseModel):
     moeda_id: str = Field(..., min_length=2, max_length=50, examples=["bitcoin"])
     simbolo: str = Field(..., min_length=1, max_length=10, examples=["BTC"])
     tipo: Literal["compra", "venda"] = Field(..., examples=["compra"])
-    quantidade: Decimal = Field(..., gt=0, examples=[0.01])
-    preco_unitario: Decimal = Field(..., gt=0, examples=[360000.00])
+    quantidade: Optional[Decimal] = Field(
+        None,
+        gt=0,
+        description="Quantidade de criptomoeda negociada. Opcional se 'valor_investido_brl' for informado.",
+        examples=[0.01],
+    )
+    valor_investido_brl: Optional[Decimal] = Field(
+        None,
+        gt=0,
+        description="Valor financeiro em R$ (sem contar a taxa) usado na compra/venda. Se informado sem 'quantidade', a quantidade é calculada automaticamente pela cotação/preço unitário.",
+        examples=[3600.00],
+    )
+    preco_unitario: Optional[Decimal] = Field(
+        None,
+        gt=0,
+        description="Preço unitário da moeda em R$. Se omitido, o sistema busca a cotação atual da moeda ou calcula a partir de valor_investido_brl / quantidade.",
+        examples=[360000.00],
+    )
     taxa: Decimal = Field(Decimal("0.00"), ge=0, examples=[10.00])
     data_transacao: Optional[datetime] = Field(
         None,
         description="Data/hora da transação (opcional; se omitida, usa a data/hora atual). Permite registrar compras e vendas passadas.",
         examples=["2026-10-15T14:30:00"],
     )
+
+    @model_validator(mode="after")
+    def validar_quantidade_ou_valor(self) -> "TransacaoCreate":
+        if self.quantidade is None and self.valor_investido_brl is None:
+            raise ValueError(
+                "Informe a 'quantidade' da criptomoeda ou o 'valor_investido_brl' (valor em R$)."
+            )
+        return self
 
 
 class TransacaoResponse(BaseModel):

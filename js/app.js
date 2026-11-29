@@ -29,6 +29,8 @@ const state = {
   dashboardUsuario: null,
   metas: [],
   moedasAcompanhadas: [],
+  txModoInline: "quantidade",
+  txModoModal: "quantidade",
   charts: {
     allocation: null,
     evolution: null,
@@ -390,27 +392,35 @@ async function carregarCatalogoMoedas() {
   atualizarHintPrecoInline();
 }
 
-async function atualizarHintPrecoInline() {
+async function atualizarHintPrecoInline(forcarPreenchimentoPreco = false) {
   const txSelect = document.getElementById("tx-moeda-select");
   const hint = document.getElementById("tx-live-price-hint");
   if (!txSelect || !hint) return;
   const moedaId = txSelect.value || "bitcoin";
+  const opt = txSelect.options[txSelect.selectedIndex];
+  const sym = opt?.dataset.symbol || "BTC";
+  const qtdSymEl = document.getElementById("tx-qtd-sym");
+  if (qtdSymEl) qtdSymEl.textContent = sym;
+
   try {
     const dados = await apiFetch(`/precos/${moedaId}`);
     if (dados.preco_indisponivel || dados.preco_atual_brl === null) {
       hint.textContent = `Cotação (${dados.simbolo}): Preço indisponível na CoinGecko no momento.`;
       delete hint.dataset.livePrice;
+      recalcularOrdem("inline");
       return;
     }
     const tagCont = dados.contingencia ? " [Dado de contingência]" : "";
     hint.textContent = `Cotação atual (${dados.simbolo}): ${fmtPrecoUnitarioBRL(dados.preco_atual_brl)} (24h: ${fmtPct(dados.variacao_24h_pct)})${tagCont}`;
     hint.dataset.livePrice = dados.preco_atual_brl;
     const precoInput = document.getElementById("tx-preco");
-    if (precoInput && !precoInput.value) {
+    if (precoInput && (!precoInput.value || forcarPreenchimentoPreco)) {
       precoInput.value = Number(dados.preco_atual_brl);
     }
+    recalcularOrdem("inline");
   } catch {
     hint.textContent = "Cotação em tempo real indisponível no momento.";
+    recalcularOrdem("inline");
   }
 }
 
@@ -418,6 +428,11 @@ async function atualizarPrecoSugeridoModal() {
   const sel = document.getElementById("modal-tx-moeda");
   const inputPreco = document.getElementById("modal-tx-preco");
   if (!sel || !inputPreco) return;
+  const opt = sel.options[sel.selectedIndex];
+  const sym = opt?.dataset.symbol || (sel.value || "BTC").slice(0, 3).toUpperCase();
+  const modalSymEl = document.getElementById("modal-tx-qtd-sym");
+  if (modalSymEl) modalSymEl.textContent = sym;
+
   try {
     const dados = await apiFetch(`/precos/${sel.value || "bitcoin"}`);
     if (!dados.preco_indisponivel && dados.preco_atual_brl !== null) {
@@ -425,6 +440,113 @@ async function atualizarPrecoSugeridoModal() {
     }
   } catch {
     // Mantém o valor digitado
+  }
+  recalcularOrdem("modal");
+}
+
+/* ==========================================================================
+   CÁLCULO AUTOMÁTICO DE QUANTIDADE <-> VALOR EM R$ PELA COTAÇÃO DA MOEDA
+   ========================================================================== */
+function obterElementosOrdem(alvo) {
+  const isModal = alvo === "modal";
+  const selectMoeda = document.getElementById(isModal ? "modal-tx-moeda" : "tx-moeda-select");
+  const opt = selectMoeda?.options[selectMoeda.selectedIndex];
+  const simbolo =
+    opt?.dataset.symbol ||
+    (!isModal ? document.getElementById("tx-simbolo")?.value : "") ||
+    "BTC";
+
+  return {
+    modo: isModal ? state.txModoModal : state.txModoInline,
+    simbolo,
+    inputTipo: document.getElementById(isModal ? "modal-tx-tipo" : "tx-tipo"),
+    inputQtd: document.getElementById(isModal ? "modal-tx-quantidade" : "tx-quantidade"),
+    inputValorBrl: document.getElementById(isModal ? "modal-tx-valor-brl" : "tx-valor-brl"),
+    inputPreco: document.getElementById(isModal ? "modal-tx-preco" : "tx-preco"),
+    inputTaxa: document.getElementById(isModal ? "modal-tx-taxa" : "tx-taxa"),
+    summaryEl: document.getElementById(isModal ? "modal-tx-calc-summary" : "tx-calc-summary"),
+    botoesModo: document.querySelectorAll(`.tx-mode-btn[data-tx-target="${alvo}"]`),
+  };
+}
+
+function definirModoOrdem(alvo, novoModo) {
+  if (alvo === "modal") {
+    state.txModoModal = novoModo;
+  } else {
+    state.txModoInline = novoModo;
+  }
+  const els = obterElementosOrdem(alvo);
+  els.botoesModo.forEach((btn) => {
+    const ativo = btn.getAttribute("data-tx-mode") === novoModo;
+    btn.classList.toggle("active", ativo);
+    btn.setAttribute("aria-pressed", ativo ? "true" : "false");
+  });
+
+  if (els.inputQtd && els.inputValorBrl) {
+    const modoValor = novoModo === "valor";
+    els.inputQtd.classList.toggle("input-calculated", modoValor);
+    els.inputValorBrl.classList.toggle("input-calculated", !modoValor);
+  }
+  recalcularOrdem(alvo, novoModo === "valor" ? "valor" : "quantidade");
+}
+
+function recalcularOrdem(alvo, origemAlterada = null) {
+  const els = obterElementosOrdem(alvo);
+  if (!els.inputQtd || !els.inputValorBrl || !els.inputPreco) return;
+
+  const preco = Number(els.inputPreco.value || 0);
+  const taxa = Number(els.inputTaxa?.value || 0);
+  const tipo = els.inputTipo?.value || "compra";
+
+  // Se o usuário digitou diretamente em um dos campos, sincroniza o modo e calcula o outro
+  let direcao = origemAlterada || els.modo;
+  if (origemAlterada === "preco") {
+    direcao = els.modo;
+  }
+
+  let qtd = Number(els.inputQtd.value || 0);
+  let valorBrl = Number(els.inputValorBrl.value || 0);
+
+  if (preco > 0) {
+    if (direcao === "valor") {
+      if (valorBrl > 0) {
+        qtd = Number((valorBrl / preco).toFixed(8));
+        els.inputQtd.value = qtd > 0 ? String(qtd) : "";
+      } else if (origemAlterada === "valor") {
+        els.inputQtd.value = "";
+        qtd = 0;
+      }
+    } else {
+      if (qtd > 0) {
+        valorBrl = Number((qtd * preco).toFixed(2));
+        els.inputValorBrl.value = valorBrl > 0 ? valorBrl.toFixed(2) : "";
+      } else if (origemAlterada === "quantidade") {
+        els.inputValorBrl.value = "";
+        valorBrl = 0;
+      }
+    }
+  }
+
+  if (!els.summaryEl) return;
+
+  if (preco <= 0) {
+    els.summaryEl.innerHTML = `Informe ou carregue a <strong>cotação da moeda (R$)</strong> para calcular automaticamente.`;
+    return;
+  }
+
+  if (qtd > 0 && valorBrl > 0) {
+    const totalComTaxa = tipo === "compra" ? valorBrl + taxa : Math.max(0, valorBrl - taxa);
+    const txtTaxa = taxa > 0 ? ` (${tipo === "compra" ? "+ taxa" : "- taxa"} ${fmtBRL(taxa)} = <strong>${fmtBRL(totalComTaxa)}</strong>)` : "";
+    if (els.modo === "valor") {
+      els.summaryEl.innerHTML = `Com <strong>${fmtBRL(valorBrl)}</strong> na cotação de <strong>${fmtPrecoUnitarioBRL(preco)}</strong>, você ${tipo === "compra" ? "compra" : "vende"} <strong>${fmtQtd(qtd)} ${els.simbolo}</strong>${txtTaxa}.`;
+    } else {
+      els.summaryEl.innerHTML = `<strong>${fmtQtd(qtd)} ${els.simbolo}</strong> na cotação de <strong>${fmtPrecoUnitarioBRL(preco)}</strong> equivalem a <strong>${fmtBRL(valorBrl)}</strong>${txtTaxa}.`;
+    }
+  } else {
+    els.summaryEl.textContent =
+      els.modo === "valor"
+        ? `Digite o valor em R$ que você ${tipo === "compra" ? "comprou" : "vendeu"} para calcular a quantidade de ${els.simbolo} pela cotação.`
+        : `Digite a quantidade de ${els.simbolo} ou o valor em R$ para calcular automaticamente pela cotação.`;
   }
 }
 
@@ -1483,10 +1605,63 @@ function setupEventHandlers() {
     const sym = opt?.dataset.symbol || "BTC";
     const symInput = document.getElementById("tx-simbolo");
     if (symInput) symInput.value = sym;
-    atualizarHintPrecoInline();
+    atualizarHintPrecoInline(true);
   });
 
   document.getElementById("modal-tx-moeda")?.addEventListener("change", atualizarPrecoSugeridoModal);
+
+  // Botões de alternância de modo: Por Quantidade vs Por Valor Comprado (R$)
+  document.querySelectorAll(".tx-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const alvo = btn.getAttribute("data-tx-target") || "inline";
+      const modo = btn.getAttribute("data-tx-mode") || "quantidade";
+      definirModoOrdem(alvo, modo);
+      const els = obterElementosOrdem(alvo);
+      if (modo === "valor") {
+        els.inputValorBrl?.focus();
+      } else {
+        els.inputQtd?.focus();
+      }
+    });
+  });
+
+  // Sincronização em tempo real nos campos do formulário Inline
+  document.getElementById("tx-quantidade")?.addEventListener("input", () => {
+    if (state.txModoInline !== "quantidade") {
+      definirModoOrdem("inline", "quantidade");
+    } else {
+      recalcularOrdem("inline", "quantidade");
+    }
+  });
+  document.getElementById("tx-valor-brl")?.addEventListener("input", () => {
+    if (state.txModoInline !== "valor") {
+      definirModoOrdem("inline", "valor");
+    } else {
+      recalcularOrdem("inline", "valor");
+    }
+  });
+  document.getElementById("tx-preco")?.addEventListener("input", () => recalcularOrdem("inline", "preco"));
+  document.getElementById("tx-taxa")?.addEventListener("input", () => recalcularOrdem("inline", "preco"));
+  document.getElementById("tx-tipo")?.addEventListener("change", () => recalcularOrdem("inline", "preco"));
+
+  // Sincronização em tempo real nos campos do Modal
+  document.getElementById("modal-tx-quantidade")?.addEventListener("input", () => {
+    if (state.txModoModal !== "quantidade") {
+      definirModoOrdem("modal", "quantidade");
+    } else {
+      recalcularOrdem("modal", "quantidade");
+    }
+  });
+  document.getElementById("modal-tx-valor-brl")?.addEventListener("input", () => {
+    if (state.txModoModal !== "valor") {
+      definirModoOrdem("modal", "valor");
+    } else {
+      recalcularOrdem("modal", "valor");
+    }
+  });
+  document.getElementById("modal-tx-preco")?.addEventListener("input", () => recalcularOrdem("modal", "preco"));
+  document.getElementById("modal-tx-taxa")?.addEventListener("input", () => recalcularOrdem("modal", "preco"));
+  document.getElementById("modal-tx-tipo")?.addEventListener("change", () => recalcularOrdem("modal", "preco"));
 
   const walletSelector = document.getElementById("wallet-selector");
   walletSelector?.addEventListener("change", async () => {
@@ -1496,22 +1671,25 @@ function setupEventHandlers() {
   });
 
   document.getElementById("btn-fill-live-price")?.addEventListener("click", async () => {
-    await atualizarHintPrecoInline();
+    await atualizarHintPrecoInline(true);
     const hint = document.getElementById("tx-live-price-hint");
     const precoInput = document.getElementById("tx-preco");
     if (hint?.dataset.livePrice && precoInput) {
       precoInput.value = Number(hint.dataset.livePrice);
+      recalcularOrdem("inline", "preco");
     }
   });
 
-  // Form Inline: Registrar Compra ou Venda (com data_transacao opcional)
+  // Form Inline: Registrar Compra ou Venda (por quantidade ou por valor em R$)
   document.getElementById("form-inline-transaction")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    recalcularOrdem("inline");
     const moedaId = document.getElementById("tx-moeda-select").value;
     const simbolo = document.getElementById("tx-simbolo").value;
     const tipo = document.getElementById("tx-tipo").value;
-    const quantidade = Number(document.getElementById("tx-quantidade").value);
-    const preco = Number(document.getElementById("tx-preco").value);
+    const quantidade = Number(document.getElementById("tx-quantidade").value || 0);
+    const valorInvestidoBrl = Number(document.getElementById("tx-valor-brl")?.value || 0);
+    const preco = Number(document.getElementById("tx-preco").value || 0);
     const taxa = Number(document.getElementById("tx-taxa").value || 0);
     const dataInput = document.getElementById("tx-data")?.value || null;
 
@@ -1523,15 +1701,18 @@ function setupEventHandlers() {
           moeda_id: moedaId,
           simbolo,
           tipo,
-          quantidade,
-          preco_unitario: preco,
+          quantidade: quantidade > 0 ? quantidade : null,
+          valor_investido_brl: valorInvestidoBrl > 0 ? valorInvestidoBrl : null,
+          preco_unitario: preco > 0 ? preco : null,
           taxa,
           data_transacao: dataInput || null,
         }),
       });
       showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) salva com sucesso!`);
       document.getElementById("tx-quantidade").value = "";
+      if (document.getElementById("tx-valor-brl")) document.getElementById("tx-valor-brl").value = "";
       if (document.getElementById("tx-data")) document.getElementById("tx-data").value = "";
+      recalcularOrdem("inline");
       await recarregarDashboardCompleto();
     } catch (err) {
       showToast(err.message, true);
@@ -1541,12 +1722,14 @@ function setupEventHandlers() {
   // Form Modal: Registrar Ordem Rápida
   document.getElementById("form-modal-transaction")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    recalcularOrdem("modal");
     const sel = document.getElementById("modal-tx-moeda");
     const moedaId = sel.value;
     const simbolo = sel.options[sel.selectedIndex]?.dataset.symbol || moedaId.slice(0, 3).toUpperCase();
     const tipo = document.getElementById("modal-tx-tipo").value;
-    const quantidade = Number(document.getElementById("modal-tx-quantidade").value);
-    const preco = Number(document.getElementById("modal-tx-preco").value);
+    const quantidade = Number(document.getElementById("modal-tx-quantidade").value || 0);
+    const valorInvestidoBrl = Number(document.getElementById("modal-tx-valor-brl")?.value || 0);
+    const preco = Number(document.getElementById("modal-tx-preco").value || 0);
     const taxa = Number(document.getElementById("modal-tx-taxa").value || 0);
     const dataModal = document.getElementById("modal-tx-data")?.value || null;
 
@@ -1558,15 +1741,18 @@ function setupEventHandlers() {
           moeda_id: moedaId,
           simbolo,
           tipo,
-          quantidade,
-          preco_unitario: preco,
+          quantidade: quantidade > 0 ? quantidade : null,
+          valor_investido_brl: valorInvestidoBrl > 0 ? valorInvestidoBrl : null,
+          preco_unitario: preco > 0 ? preco : null,
           taxa,
           data_transacao: dataModal || null,
         }),
       });
       document.getElementById("modal-quick-tx")?.close();
       document.getElementById("modal-tx-quantidade").value = "";
+      if (document.getElementById("modal-tx-valor-brl")) document.getElementById("modal-tx-valor-brl").value = "";
       if (document.getElementById("modal-tx-data")) document.getElementById("modal-tx-data").value = "";
+      recalcularOrdem("modal");
       showToast(`Operação de ${tipo.toUpperCase()} (${simbolo}) registrada!`);
       await recarregarDashboardCompleto();
     } catch (err) {
@@ -1717,6 +1903,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupNavigation();
   setupDialogs();
   setupEventHandlers();
+  definirModoOrdem("inline", "quantidade");
+  definirModoOrdem("modal", "quantidade");
 
   if (state.token && state.usuarioId > 0) {
     try {
